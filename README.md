@@ -52,7 +52,7 @@ docs/        PLAN, CASE (design document), TESTING, EXCEPTIONS, adr/, runbooks/,
 
 ## How changes flow (CI/CD)
 
-**Today (AWS workflows dormant).** `ci.yml` runs on every pull request and again on every push to `main`, with **no AWS access** (no OIDC, dummy credentials): jobs `Format, lint, security`, `Validate` and `Unit tests` (together exactly `make check`, in parallel), `Emulator: organization`, `Emulator: audit`, `Emulator: alerts` (Moto in Docker) and `Secret scan` (gitleaks). Those seven names are the required checks of the `protect-main` ruleset (see `docs/EXCEPTIONS.md` section 7). `plan.yml`, `apply.yml` and `drift.yml` are gated on the repository variable `AWS_ENABLED == 'true'`; while it is unset every job skips and none can reach AWS. The LocalStack harnesses (network, state, baseline) are **not** in CI (they need a licence token): run them locally.
+**Today (AWS workflows dormant).** `ci.yml` runs on every pull request and again on every push to `main`, with **no AWS access** (no OIDC, dummy credentials): jobs `Format, lint, security`, `Validate` and `Unit tests` (together exactly `make check`, in parallel), `Emulator: organization`, `Emulator: audit`, `Emulator: alerts` (Moto in Docker) and `Secret scan` (gitleaks). Nothing enforces them: the GitHub repository has no branch ruleset, so pushes to `main` are unprotected by choice (see `docs/EXCEPTIONS.md` section 7). `plan.yml`, `apply.yml` and `drift.yml` are gated on the repository variable `AWS_ENABLED == 'true'`; while it is unset every job skips and none can reach AWS. The LocalStack harnesses (network, state, baseline) are **not** in CI (they need a licence token): run them locally.
 
 **Design once AWS is enabled** (not exercised; there is no real-AWS testing):
 

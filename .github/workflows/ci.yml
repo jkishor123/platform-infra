@@ -2,7 +2,7 @@ name: ci
 # Checks that need NO AWS access: static analysis, mocked `terraform test`, the SCP model, and applies against a throwaway
 # Moto emulator on localhost. No job has `id-token` permission, no AWS role is assumed, nothing here can reach AWS.
 # LocalStack harnesses (network, state, baseline) are NOT run here: they need a licence token. See docs/TESTING.md.
-# Job names are the required status checks of the `protect-main` ruleset: renaming a job means updating the ruleset.
+# Nothing enforces these checks (the repository has no branch ruleset, see docs/EXCEPTIONS.md section 7); they report on every push and PR.
 on:
   pull_request:
     branches: [main]
