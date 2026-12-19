@@ -1,0 +1,27 @@
+name: Terraform with a warm provider cache
+description: >
+  Installs Terraform, restores the provider plugin cache, and installs the providers one at a time. First-time installs
+  into a shared cache race when `make` runs modules in parallel, and Linux refuses to rewrite a running provider binary
+  ("text file busy"). The committed lock files carry linux_amd64 and macOS hashes, so the cache is verified normally.
+inputs:
+  terraform-version:
+    description: Terraform version to install
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: ${{ inputs.terraform-version }}
+        terraform_wrapper: false
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tools/plugin-cache
+        key: tf-plugins-${{ runner.os }}-${{ inputs.terraform-version }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+        restore-keys: tf-plugins-${{ runner.os }}-${{ inputs.terraform-version }}-
+    - name: Warm provider cache
+      shell: bash
+      run: |
+        mkdir -p .tools/plugin-cache
+        export TF_PLUGIN_CACHE_DIR="$PWD/.tools/plugin-cache"
+        for d in modules/org/ou live/_org live/shared/github; do (cd "$d" && terraform init -backend=false -input=false >/dev/null); done

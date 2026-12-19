@@ -1,0 +1,151 @@
+name: apply
+# Merge to main: plan (read-only) -> select stacks with changes -> human approval per GitHub Environment (org|nonprod|prod)
+# -> re-plan with the apply role and apply ONLY if the values-free summary equals the approved one.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: apply
+  cancel-in-progress: false # never interrupt a running apply. A run waiting for approval is replaced by the newest one;
+  # that is safe because every run plans all stacks (see detect), so the newest run covers everything.
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_VERSION: "1.15.6"
+
+jobs:
+  detect:
+    # Dormant until the repo variable AWS_ENABLED is 'true' (docs/EXCEPTIONS.md). Unset = every job skips, none reaches AWS.
+    if: ${{ vars.AWS_ENABLED == 'true' }}
+    # Plans EVERY stack on every merge instead of diffing before..after: a cancelled/superseded pending run (or a
+    # force-push, or an all-zero `before`) can then never drop a change. Cost: one read-only plan per stack per merge.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.d.outputs.matrix }}
+      any: ${{ steps.d.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: d
+        shell: bash
+        run: |
+          python3 -I scripts/detect_stacks.py --all < /dev/null > stacks.json
+          echo "matrix=$(cat stacks.json)" >> "$GITHUB_OUTPUT"
+          python3 -I -c 'import json;print("any=" + str(bool(json.load(open("stacks.json")))).lower())' >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: detect
+    if: needs.detect.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ matrix.account_id }}:role/tf-plan
+          aws-region: ${{ matrix.region }}
+          role-session-name: plan-main
+          role-duration-seconds: 3600
+      - name: Plan and record the summary to be approved
+        env:
+          STACK: ${{ matrix.path }}
+          STACK_ENV: ${{ matrix.env }}
+          ACCOUNT: ${{ matrix.account_id }}
+          REGION: ${{ matrix.region }}
+          APPLY_MODE: ${{ matrix.apply }}
+          IDX: ${{ strategy.job-index }}
+        run: |
+          mkdir -p approved
+          set +e
+          scripts/ci-plan.sh "$STACK" "approved/$IDX.summary"
+          rc=$?
+          set -e
+          [ "$rc" -le 2 ] || exit "$rc"
+          export RC="$rc"
+          python3 -I -c 'import json,os;print(json.dumps({"idx":os.environ["IDX"],"path":os.environ["STACK"],"env":os.environ["STACK_ENV"],"account_id":os.environ["ACCOUNT"],"region":os.environ["REGION"],"apply":os.environ["APPLY_MODE"],"changes":os.environ["RC"]=="2"}))' > "approved/$IDX.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: approved-${{ strategy.job-index }}
+          path: approved/
+          retention-days: 1
+
+  select:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.s.outputs.matrix }}
+      any: ${{ steps.s.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: approved-*
+          merge-multiple: true
+          path: approved
+      - id: s
+        run: |
+          python3 -I scripts/select_changed.py approved >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: [select]
+    if: needs.select.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ matrix.env }} # org | nonprod | prod: required reviewers + main-only are set on the GitHub Environment
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      max-parallel: 1 # one stack at a time, in env order (org, nonprod, prod)
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: approved-*
+          merge-multiple: true
+          path: approved
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ matrix.account_id }}:role/tf-apply
+          aws-region: ${{ matrix.region }}
+          role-session-name: apply
+          role-duration-seconds: 3600
+      - name: Apply only what was approved
+        env:
+          STACK: ${{ matrix.path }}
+          IDX: ${{ matrix.idx }}
+        run: scripts/ci-apply.sh "$STACK" "approved/$IDX.summary"

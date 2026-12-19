@@ -1,0 +1,8 @@
+{
+  "_comment": "Cross-stack values, committed so every stack can be planned in CI without hand-passed variables. PLACEHOLDERS until the stacks that produce them are applied: after each apply, update the value in a reviewed PR (CODEOWNERS). Never put secrets here.",
+  "organization_arn": "arn:aws:organizations::000000000000:organization/o-placeholder00",
+  "flow_log_bucket_arn": "arn:aws:s3:::ztask-audit-archive-000000000000",
+  "transit_gateway_id": "tgw-00000000000000000",
+  "central_event_bus_arn": "arn:aws:events:eu-central-1:000000000000:event-bus/security-alerts",
+  "tgw_attachments": {}
+}

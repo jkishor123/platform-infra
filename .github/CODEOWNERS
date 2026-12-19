@@ -1,0 +1,26 @@
+# Placeholders: replace with real GitHub teams before enabling "Require review from Code Owners".
+# Security co-owns everything that can change who may do what, or where state lives.
+*                       @your-org/platform-team
+/live/_org/             @your-org/platform-team @your-org/security-team
+/live/prod/             @your-org/platform-team @your-org/security-team
+/live/shared/           @your-org/platform-team @your-org/security-team
+/modules/org/           @your-org/platform-team @your-org/security-team
+/modules/iam/           @your-org/platform-team @your-org/security-team
+/modules/state/         @your-org/platform-team @your-org/security-team
+/.github/               @your-org/platform-team @your-org/security-team
+/scripts/               @your-org/platform-team @your-org/security-team
+/Makefile               @your-org/platform-team @your-org/security-team
+/.tflint.hcl            @your-org/platform-team @your-org/security-team
+/.pre-commit-config.yaml @your-org/platform-team @your-org/security-team
+/local/                 @your-org/platform-team @your-org/security-team
+/modules/audit/      @your-org/security-team @your-org/platform-team
+/modules/access/     @your-org/security-team @your-org/platform-team
+/live/non-prod/       @your-org/platform-team @your-org/security-team
+**/ci.json            @your-org/security-team @your-org/platform-team
+/modules/monitoring/   @your-org/security-team @your-org/platform-team
+/modules/finops/       @your-org/security-team @your-org/platform-team
+/modules/github/     @your-org/platform-team @your-org/security-team
+/live/shared/github/ @your-org/platform-team @your-org/security-team
+/access-accounts.json @your-org/security-team @your-org/platform-team
+/modules/baseline/   @your-org/security-team @your-org/platform-team
+/live/shared/        @your-org/platform-team @your-org/security-team

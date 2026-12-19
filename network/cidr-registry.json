@@ -1,0 +1,9 @@
+{
+  "_comment": "Single source of truth for VPC address space (ADR plan D19). One /16 per VPC from 10.0.0.0/8. prod: 10.0-15, non-prod: 10.16-63, 10.64+ reserved. Add a line here (reviewed) BEFORE creating a VPC. Checked by scripts/check_cidrs.py in make check.",
+  "vpcs": {
+    "prod-core": { "cidr": "10.0.0.0/16",  "env": "prod" },
+    "staging":   { "cidr": "10.16.0.0/16", "env": "non-prod" },
+    "test":      { "cidr": "10.17.0.0/16", "env": "non-prod" },
+    "sandbox":   { "cidr": "10.18.0.0/16", "env": "non-prod" }
+  }
+}

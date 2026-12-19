@@ -1,0 +1,19 @@
+flowchart LR
+  dev([Developer]) -->|1. PR: catalog module + inputs| repo[(GitHub monorepo<br/>team-owned paths)]
+  repo --> checks[CI checks: fmt, validate, tflint,<br/>checkov, read-only plan]
+  checks -->|plan summary on PR| dev
+  repo -->|2. CODEOWNERS routes review by risk| rev{Team only?<br/>or platform / security}
+  rev -->|approved + merge to main| env[GitHub Environment<br/>prod needs reviewers]
+  env -->|3. OIDC, short-lived role| apply[tf-apply role<br/>+ permissions boundary]
+  apply --> aws[(AWS accounts<br/>non-prod / prod / PCI)]
+  apply --> state[(Encrypted, locked,<br/>replicated state)]
+  aws -->|4. module publishes DB / queue details| sm[Secrets Manager / SSM<br/>path convention]
+  sm --> eso[External Secrets Operator]
+  dev -->|5. app PR| apprepo[(App repo)] --> ci[Build, test, scan,<br/>push image]
+  ci -->|opens PR: image tag bump| envrepo[(Environments repo)]
+  envrepo -->|6. Argo CD pulls| argo[Argo CD<br/>AppProject per team]
+  argo --> eks[EKS clusters<br/>namespace per team]
+  eso --> eks
+  aws -.->|CloudTrail, GuardDuty, Config| sec[Security account:<br/>alerts + write-once archive]
+  state -.->|nightly drift plan| issue[Drift issue to owning team]
+  rollback([Rollback = git revert]) -.-> envrepo

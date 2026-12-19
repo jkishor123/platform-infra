@@ -1,0 +1,6 @@
+# Python tools used by CI (.github/workflows/ci.yml). Pinned here, updated by hand.
+# parliament imports pkg_resources, which only exists in setuptools<81; Python 3.12 does not ship setuptools.
+checkov==3.4.15
+zizmor==1.33.1
+parliament==1.6.4
+setuptools<81

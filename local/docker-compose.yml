@@ -1,0 +1,28 @@
+# Local AWS emulators. Pick ONE with a profile:
+#   docker compose --profile moto up -d         # free, no token (fallback)
+#   docker compose --profile localstack up -d   # needs LOCALSTACK_AUTH_TOKEN in your shell
+# Ports bind to loopback only. Never put the token in this repo.
+services:
+  moto:
+    profiles: ["moto"]
+    image: motoserver/moto@sha256:9d6a02f85c40484818cece7a5f54cb27ca4a5eabcfe395c8da1462dcd4997219
+    ports: ["127.0.0.1:5555:5000"]
+    environment:
+      MOTO_ALLOW_NONEXISTENT_REGION: "false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:5000/moto-api/')"]
+      interval: 5s
+      retries: 12
+
+  localstack:
+    profiles: ["localstack"]
+    image: localstack/localstack:latest   # TODO pin tag after smoke test passes
+    ports: ["127.0.0.1:4566:4566"]
+    environment:
+      LOCALSTACK_AUTH_TOKEN: "${LOCALSTACK_AUTH_TOKEN:-}"
+      ENFORCE_IAM: "${ENFORCE_IAM:-0}"      # 1 = evaluate IAM + SCP (phase 1b test)
+      PERSISTENCE: "0"
+    volumes:
+      - localstack-data:/var/lib/localstack
+volumes:
+  localstack-data:

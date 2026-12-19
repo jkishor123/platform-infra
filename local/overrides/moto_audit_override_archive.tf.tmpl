@@ -1,0 +1,23 @@
+# Archive stack only (it has an aws.replica alias). Injected ONLY by local/run-audit.sh into a scratch copy. Never present in live/ code.
+# Endpoints come from AWS_ENDPOINT_URL (all services -> Moto).
+provider "aws" {
+  region                      = "eu-central-1"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  s3_use_path_style           = true
+}
+
+# Backup-region provider used by the archive stack's replica (same emulator, other region).
+provider "aws" {
+  alias                       = "replica"
+  region                      = "eu-west-3"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  s3_use_path_style           = true
+}

@@ -1,0 +1,160 @@
+name: ci
+# Checks that need NO AWS access: static analysis, mocked `terraform test`, the SCP model, and applies against a throwaway
+# Moto emulator on localhost. No job has `id-token` permission, no AWS role is assumed, nothing here can reach AWS.
+# LocalStack harnesses (network, state, baseline) are NOT run here: they need a licence token. See docs/TESTING.md.
+# Job names are the required status checks of the `protect-main` ruleset: renaming a job means updating the ruleset.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_VERSION: "1.15.6"
+  # Dummy values: the gate and the harnesses use an emulator or mocks, never a real endpoint.
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_DEFAULT_REGION: eu-central-1
+
+jobs:
+  lint:
+    name: Format, lint, security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/terraform-cache # zizmor: ignore[self-repository] ./ is the long-standing local-action syntax; $/ unverified on runners
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/ci/requirements.txt
+      - name: Install checkov, zizmor, parliament and actionlint (pinned)
+        run: |
+          pip install --quiet -r .github/ci/requirements.txt
+          curl -fsSL -o actionlint.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" | sha256sum -c -
+          tar -xzf actionlint.tgz actionlint
+          curl -fsSL -o terraform-docs.tgz https://github.com/terraform-docs/terraform-docs/releases/download/v0.25.1/terraform-docs-v0.25.1-linux-amd64.tar.gz
+          echo "246f1a3211c9dbbed4c4af82b856dbd40acda78816ac8cdb5203c2869b659c76  terraform-docs.tgz" | sha256sum -c -
+          tar -xzf terraform-docs.tgz terraform-docs
+      - name: terraform fmt, tflint, module docs, checkov, script tests, lock-file check, SCP lint, workflow lint
+        run: make fmt-check lint docs-check security scripts-test scp-lint workflows TFLINT=tflint CHECKOV=checkov ZIZMOR=zizmor ACTIONLINT=./actionlint TFDOCS=./terraform-docs PYTHON=python
+
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/terraform-cache # zizmor: ignore[self-repository] ./ is the long-standing local-action syntax; $/ unverified on runners
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+      # JOBS=1: on Linux a parallel `terraform init` can rewrite the shared provider binary while another job executes it
+      # ("text file busy"). Slower, but deterministic; the plugin cache keeps it from re-downloading.
+      - run: make validate JOBS=1
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/terraform-cache # zizmor: ignore[self-repository] ./ is the long-standing local-action syntax; $/ unverified on runners
+        with:
+          terraform-version: ${{ env.TF_VERSION }}
+      # Mocked `terraform test` for every module and stack: no network, no emulator, no AWS.
+      - run: make unit JOBS=1
+
+  emulator-org:
+    name: "Emulator: organization"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/plugin-cache
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+      # Applies only to a throwaway Moto container on 127.0.0.1:5555, never to AWS.
+      - run: ./local/run-org.sh
+
+  emulator-audit:
+    name: "Emulator: audit"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/plugin-cache
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+      - run: ./local/run-audit.sh
+
+  emulator-alerts:
+    name: "Emulator: alerts"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/plugin-cache
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+      - run: ./local/run-alerts.sh
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (pinned, checksum verified against the release's own checksum file)
+        run: |
+          base=https://github.com/gitleaks/gitleaks/releases/download/v8.30.1
+          curl -fsSL -O "$base/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl -fsSL -O "$base/gitleaks_8.30.1_checksums.txt"
+          sha256sum --ignore-missing -c gitleaks_8.30.1_checksums.txt
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+          ./gitleaks git --redact --verbose

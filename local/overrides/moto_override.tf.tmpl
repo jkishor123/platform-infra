@@ -1,0 +1,13 @@
+# Injected ONLY by local/run-org.sh into a scratch copy. Never present in live/ code.
+provider "aws" {
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  endpoints {
+    organizations = "http://127.0.0.1:5555"
+    sts           = "http://127.0.0.1:5555"
+    iam           = "http://127.0.0.1:5555"
+  }
+}

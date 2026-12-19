@@ -1,0 +1,24 @@
+# Generated tables in each module README (between the BEGIN/END_TF_DOCS markers). Edit variables.tf/outputs.tf, then `make docs`.
+# CI runs `make docs-check` and fails when a README is out of date.
+formatter: markdown table
+sort:
+  enabled: true
+  by: required
+output:
+  file: README.md
+  mode: inject
+  template: |-
+    <!-- BEGIN_TF_DOCS -->
+    {{ .Content }}
+    <!-- END_TF_DOCS -->
+content: |-
+  {{ .Requirements }}
+
+  {{ .Inputs }}
+
+  {{ .Outputs }}
+settings:
+  anchor: false
+  html: false
+  escape: true
+  indent: 3

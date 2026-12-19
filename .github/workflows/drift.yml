@@ -1,0 +1,121 @@
+name: drift
+# Nightly read-only plan of EVERY stack. Drift opens/updates one issue; it is never auto-applied.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions: {}
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_VERSION: "1.15.6"
+
+jobs:
+  detect:
+    # Dormant until the repo variable AWS_ENABLED is 'true' (docs/EXCEPTIONS.md). Unset = every job skips, none reaches AWS.
+    if: ${{ vars.AWS_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.d.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: d
+        run: |
+          python3 -I scripts/detect_stacks.py --all < /dev/null > stacks.json
+          echo "matrix=$(cat stacks.json)" >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ matrix.account_id }}:role/tf-plan
+          aws-region: ${{ matrix.region }}
+          role-session-name: drift
+          role-duration-seconds: 3600
+      - name: Plan and keep only stacks that drifted
+        env:
+          STACK: ${{ matrix.path }}
+          STACK_ENV: ${{ matrix.env }}
+          IDX: ${{ strategy.job-index }}
+        run: |
+          mkdir -p out
+          set +e
+          scripts/ci-plan.sh "$STACK" "$RUNNER_TEMP/summary.txt"
+          rc=$?
+          set -e
+          [ "$rc" -le 2 ] || exit "$rc"
+          if [ "$rc" = 2 ]; then
+            { echo "#### \`$STACK\` ($STACK_ENV)"; echo '```'; cat "$RUNNER_TEMP/summary.txt"; echo '```'; } > "out/$IDX.md"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drift-${{ strategy.job-index }}
+          path: out/
+          retention-days: 1
+          if-no-files-found: ignore
+
+  report:
+    needs: plan
+    if: ${{ !cancelled() && vars.AWS_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # no AWS access in this job
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: drift-*
+          merge-multiple: true
+          path: out
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+        with:
+          script: |
+            const fs = require('fs');
+            const title = 'Terraform drift detected';
+            const files = fs.existsSync('out') ? fs.readdirSync('out').filter(f => f.endsWith('.md')).sort() : [];
+            const { owner, repo } = context.repo;
+            const open = await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'open', labels: 'drift' });
+            const existing = open.find(i => i.title === title);
+            const failTitle = 'Terraform drift check FAILED';
+            if (process.env.PLAN_RESULT !== 'success') {
+              // The check itself is broken (role, OIDC, state access): never treat that as "no drift".
+              const body = 'The nightly drift plan did not complete (result: ' + process.env.PLAN_RESULT + '). No drift verdict exists for this night; see the workflow run.';
+              const f = open.find(i => i.title === failTitle);
+              if (f) await github.rest.issues.update({ owner, repo, issue_number: f.number, body });
+              else await github.rest.issues.create({ owner, repo, title: failTitle, body, labels: ['drift'] });
+              return;
+            }
+            const failed = open.find(i => i.title === failTitle);
+            if (failed) await github.rest.issues.update({ owner, repo, issue_number: failed.number, state: 'closed' });
+            if (!files.length) {
+              if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+              return;
+            }
+            const body = 'Nightly read-only plan found changes nobody merged. Do not apply blindly: find the cause first.\n\n' +
+              files.map(f => fs.readFileSync('out/' + f, 'utf8')).join('\n');
+            if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
+            else await github.rest.issues.create({ owner, repo, title, body, labels: ['drift'] });

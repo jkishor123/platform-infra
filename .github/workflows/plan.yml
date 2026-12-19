@@ -1,0 +1,115 @@
+name: plan
+# Pull requests: read-only plan of every affected stack, summary posted as a PR comment.
+# The plan job holds AWS access (read-only role, OIDC); the comment job holds PR write access. Never both.
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_VERSION: "1.15.6"
+
+jobs:
+  detect:
+    # Dormant until the repo variable AWS_ENABLED is 'true' (docs/EXCEPTIONS.md). Unset = every job skips, none reaches AWS.
+    if: ${{ vars.AWS_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.d.outputs.matrix }}
+      any: ${{ steps.d.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: d
+        shell: bash # implies pipefail: a failing git diff must fail the job, never yield an empty stack list
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git diff --name-only --no-renames "$BASE...$HEAD" | python3 -I scripts/detect_stacks.py > stacks.json
+          echo "matrix=$(cat stacks.json)" >> "$GITHUB_OUTPUT"
+          python3 -I -c 'import json;print("any=" + str(bool(json.load(open("stacks.json")))).lower())' >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: detect
+    if: needs.detect.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      id-token: write # OIDC to the read-only tf-plan role; nothing else
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ matrix.account_id }}:role/tf-plan
+          aws-region: ${{ matrix.region }}
+          role-session-name: plan-pr
+          role-duration-seconds: 3600
+      - name: Plan (read-only, values-free summary)
+        env:
+          STACK: ${{ matrix.path }}
+          STACK_ENV: ${{ matrix.env }}
+          IDX: ${{ strategy.job-index }}
+        run: |
+          mkdir -p out
+          set +e
+          scripts/ci-plan.sh "$STACK" "$RUNNER_TEMP/summary.txt"
+          rc=$?
+          set -e
+          [ "$rc" -le 2 ] || exit "$rc"
+          { echo "#### \`$STACK\` ($STACK_ENV)"; echo '```'; cat "$RUNNER_TEMP/summary.txt"; echo '```'; } > "out/$IDX.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: summary-${{ strategy.job-index }}
+          path: out/
+          retention-days: 1
+
+  comment:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # no AWS access in this job
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: summary-*
+          merge-multiple: true
+          path: out
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan -->';
+            const files = fs.existsSync('out') ? fs.readdirSync('out').sort() : [];
+            const body = marker + '\n## Terraform plan (read-only, values hidden)\n' +
+              (files.length ? files.map(f => fs.readFileSync('out/' + f, 'utf8')).join('\n') : 'No summary produced; see the workflow run.');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const mine = comments.find(c => c.body && c.body.startsWith(marker));
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body });

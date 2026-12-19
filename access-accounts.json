@@ -1,0 +1,7 @@
+{
+  "_comment": "Account ids for Identity Center assignments. PLACEHOLDERS until live/_org is applied; then replace in a reviewed PR (CODEOWNERS). Not secrets.",
+  "management": "000000000000",
+  "prod": { "prod-core": "000000000001" },
+  "non-prod": { "staging": "000000000002", "test": "000000000003", "sandbox": "000000000004" },
+  "shared": { "shared-tooling": "000000000005", "shared-log-archive": "000000000006", "shared-security": "000000000007", "shared-network": "000000000008" }
+}

@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.secret.tfvars
+.tools/
+local/overrides/*.generated.tf
+modules/**/.terraform.lock.hcl
+.DS_Store
+tests/scp-render/.rendered.json
+tests/scp-render/terraform.tfstate*
