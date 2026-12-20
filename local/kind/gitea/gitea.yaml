@@ -1,0 +1,94 @@
+# The in-cluster Git server of the kind demo (ADR 0020, replaces the unauthenticated git daemon of ADR 0018).
+# Gitea 28.5.0 rootless, pinned by digest, sqlite on a 1 Gi volume, no ingress, no SSH, no registration, sign-in required for everything.
+# It models per-repository permissions, protected branches and read-only tokens. It is NOT GitHub (ADR 0020, "what stays unproven").
+# Platform namespace: WITHOUT the platform.ztask.com/tenant label (the kind overlay exempts it from the team Kyverno policies, like local-path-storage).
+# Reached by Argo CD at http://gitea-http.gitea.svc.cluster.local:3000 and by the harness through `kubectl port-forward` only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gitea
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: gitea-data, namespace: gitea}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gitea, namespace: gitea}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: gitea}}
+  template:
+    metadata: {labels: {app: gitea}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: gitea
+          image: gitea/gitea:28.5.0-rootless@sha256:90653821ae0010ec43d8cc186521dc4a967f24c48b28cece3200468e5409da06
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 3000}]
+          env:
+            - {name: GITEA__security__INSTALL_LOCK, value: "true"}
+            - {name: GITEA__database__DB_TYPE, value: sqlite3}
+            - {name: GITEA__server__DISABLE_SSH, value: "true"}
+            - {name: GITEA__server__START_SSH_SERVER, value: "false"}
+            - {name: GITEA__server__ROOT_URL, value: "http://gitea-http.gitea.svc.cluster.local:3000/"}
+            - {name: GITEA__server__OFFLINE_MODE, value: "true"}
+            - {name: GITEA__service__DISABLE_REGISTRATION, value: "true"}
+            - {name: GITEA__service__REQUIRE_SIGNIN_VIEW, value: "true"}
+            - {name: GITEA__service__DEFAULT_KEEP_EMAIL_PRIVATE, value: "true"}
+            - {name: GITEA__service__ENABLE_NOTIFY_MAIL, value: "false"}
+            - {name: GITEA__openid__ENABLE_OPENID_SIGNIN, value: "false"}
+            - {name: GITEA__openid__ENABLE_OPENID_SIGNUP, value: "false"}
+            - {name: GITEA__repository__DEFAULT_PRIVATE, value: private}
+            - {name: GITEA__repository__DISABLE_STARS, value: "true"}
+            - {name: GITEA__actions__ENABLED, value: "false"}
+            - {name: GITEA__packages__ENABLED, value: "false"}
+            - {name: GITEA__log__LEVEL, value: Warn}
+            # read by the bootstrap's `kubectl exec` (so the password never appears on a command line); created by the bootstrap, never in Git
+            - name: ZEAL_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: gitea-admin, key: password}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {cpu: "1", memory: 768Mi}}
+          readinessProbe: {httpGet: {path: /api/healthz, port: 3000}, periodSeconds: 5, failureThreshold: 30}
+          livenessProbe: {httpGet: {path: /api/healthz, port: 3000}, periodSeconds: 20, initialDelaySeconds: 60, failureThreshold: 6}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/gitea}
+            - {name: data, mountPath: /etc/gitea, subPath: etc}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: gitea-data}}
+        - {name: tmp, emptyDir: {sizeLimit: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gitea-http, namespace: gitea}
+spec:
+  selector: {app: gitea}
+  ports: [{name: http, port: 3000, targetPort: 3000}]
+---
+# Only Argo CD's repo-server may read repositories; nothing else in the cluster can reach Gitea. Gitea itself may only resolve DNS
+# (no outbound webhooks, no mail, no update checks). The harness reaches it through `kubectl port-forward`, which is not subject to NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-isolation, namespace: gitea}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: argocd}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: argocd-repo-server}}
+      ports: [{protocol: TCP, port: 3000}]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]

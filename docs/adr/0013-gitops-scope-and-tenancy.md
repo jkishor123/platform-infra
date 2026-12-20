@@ -2,6 +2,7 @@
 
 - Status: accepted (owner decision on scope, 2026-12-20: "static validation first; a local `kind` cluster is optional and never in CI"; environments repo is a `gitops/` folder; design details by the platform builder, checkpoint 3)
 - Date: 2026-12-20
+- Update: the repository layout (one `gitops/env` tree and one ApplicationSet for all teams) is superseded by ADR 0020 (one deploy repository and one ApplicationSet per team). The rest of this ADR stands.
 
 ## Context
 Part 2 of the case asks how 12 teams ship services to shared EKS clusters without tickets: a golden path, promotion as Git changes, rollback by revert, secrets that never live in Git, and tenant isolation on a shared cluster (`docs/CASE.md` section 3). No cluster exists and no real AWS testing is allowed (owner decision), so this layer must be proven with static checks and, optionally, a throwaway local cluster. Constraints that shape the choice: a PCI part exists (isolation and auditability matter), the platform team is 6 people, `kind` is not EKS (no Pod Identity, no AWS add-ons), and every check must run in CI without a cluster.
@@ -48,7 +49,7 @@ Each decision was scored against security, governance/PCI, resiliency, scalabili
 | Secret path = the catalog convention `/<team>/<service>/<env>/<resource>/<attribute>` | The Terraform modules already publish it (ADR 0012, 0016); `scripts/check_gitops.py` fails if a module and the chart disagree |
 
 ## Decision
-**1-B, 2-A, 3-A, 4-A, with the choices in section 5.** The platform owns the AppProjects, the ApplicationSet, the Kyverno policies, the chart and the pinned versions (`gitops/versions.env`); a team owns only the values files of its own namespace folder (CODEOWNERS, checked by script). Static checks run in CI and in `make check` (`make gitops-check`: chart lint and render, `kubeconform` with vendored schemas, `kyverno test` with negative controls, and `scripts/check_gitops.py`). `local/run-gitops.sh` is the optional `kind` run and is **never** in CI.
+**1-B, 2-A, 3-A, 4-A, with the choices in section 5.** The platform owns the AppProjects, the ApplicationSet, the Kyverno policies, the chart and the pinned versions (`gitops/versions.env`); a team owns only the values files of its own namespace folder (CODEOWNERS, checked by script). Static checks run in CI and in `make check` (`make gitops-check`: chart lint and render, `kubeconform` with vendored schemas, `kyverno test` with negative controls, and `scripts/check_gitops.py`). `local/run-demo.sh` and `local/run-access.sh` are the optional `kind` runs and are **never** in CI (`run-gitops.sh` was retired; ADR 0020).
 
 ## What this proves, and what it does not
 - **Static, mocked or simulated (CI):** the manifests are schema-valid for the pinned versions; every Application belongs to a team project that restricts repository, namespace and kinds; no namespace is shared; env folders hold values only; images are tagged and from an allowed registry; the chart output satisfies the baseline policies and the policies reject the bad workloads (81 table-driven cases, plus a flipped-expectation control); the secret paths the chart reads are paths a catalog module instance publishes.

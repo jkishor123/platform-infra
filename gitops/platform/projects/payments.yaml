@@ -6,9 +6,10 @@ metadata:
   labels:
     team: payments
 spec:
-  description: Applications of the payments team. Only its own namespace, only this repository, no cluster-scoped resources.
+  description: Applications of the payments team. Only its own namespace, only its own deploy repository (plus the platform chart), no cluster-scoped resources.
   sourceRepos:
-    - https://github.com/jkishor123/platform-infra.git
+    - https://github.com/jkishor123/payments-deploy.git          # the team's own deploy repository (ADR 0020)
+    - https://github.com/jkishor123/platform-infra.git          # the golden-path chart, read-only for the team
   destinations:
     - server: https://kubernetes.default.svc
       namespace: payments

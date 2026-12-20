@@ -1,8 +1,11 @@
 name: release
 # TEMPLATE for a service's OWN repository (copy to .github/workflows/release.yml there). It is not a workflow of this repository.
-# Flow: build an image, push it to the team's ECR repository, then open a pull request on the platform repository that changes ONLY the
-# image tag in gitops/env/<cluster>/<namespace>/<app>/values.yaml. Nobody runs kubectl; Argo CD deploys the merged change (ADR 0013).
-# Placeholders to replace: ztask/platform-infra, 000000000000, payments, checkout, the role name, and the two repository settings below.
+# Flow: build an image, push it to the team's ECR repository, then open a pull request on the TEAM'S OWN deploy repository (ADR 0020) that
+# changes ONLY the image tag in <service>/values.yaml. Nobody runs kubectl; Argo CD deploys the merged change (ADR 0013).
+# SECURITY: the repositories: inputs below are only as strong as the GitHub App installation. Use ONE App PER TEAM, installed on that team's deploy
+# repository only (never a shared write App), and keep the key in a GitHub Environment limited to main. Otherwise anyone who can edit this workflow
+# can mint a token for another repository. Protect main of the deploy repository (PR + approval; the bot must not be on the bypass list). Unproven locally.
+# Placeholders to replace: ztask/payments-deploy, ztask/platform-infra, 000000000000, payments, checkout, the role name, and the two repository settings below.
 on:
   push:
     branches: [main]
@@ -13,8 +16,10 @@ env:
   AWS_REGION: eu-central-1
   REGISTRY: 000000000000.dkr.ecr.eu-central-1.amazonaws.com
   REPOSITORY: payments/checkout            # ECR repository: <team>/<service>; enable tag immutability on it
-  ENV_REPO: ztask/platform-infra           # the repository that holds gitops/env
-  ENV_VALUES: gitops/env/non-prod/payments/checkout/values.yaml
+  ENV_REPO: ztask/payments-deploy          # the team's deploy repository (the only one the bot may write)
+  ENV_VALUES: checkout/values.yaml
+  TOOLS_REPO: ztask/platform-infra         # read-only: scripts/bump_image_tag.py
+  TOOLS_REF: bump-tools-v1                 # a reviewed tag of platform-infra (placeholder), never the moving main
 
 jobs:
   build:
@@ -49,9 +54,11 @@ jobs:
   bump:
     needs: build
     runs-on: ubuntu-latest
+    environment: release-bot   # restrict to main; holds the App key
+    concurrency: release-${{ github.ref }}
     timeout-minutes: 10
     permissions:
-      contents: read # no AWS access in this job; the pull request is opened with a GitHub App token for the environments repository
+      contents: read # no AWS access in this job; the pull request is opened with a GitHub App token for the team's deploy repository
     steps:
       - id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -59,23 +66,41 @@ jobs:
           app-id: ${{ vars.ENV_BOT_APP_ID }}
           private-key: ${{ secrets.ENV_BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: platform-infra
+          repositories: payments-deploy
           permission-contents: write      # push the release branch
           permission-pull-requests: write # open the pull request
+      - id: tools
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.ENV_BOT_APP_ID }}
+          private-key: ${{ secrets.ENV_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: platform-infra
+          permission-contents: read       # read the bump script only
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.ENV_REPO }}
           token: ${{ steps.app.outputs.token }}
+          path: deploy
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.TOOLS_REPO }}
+          token: ${{ steps.tools.outputs.token }}
+          path: platform
+          ref: ${{ env.TOOLS_REF }}
+          sparse-checkout: scripts/bump_image_tag.py
           persist-credentials: false
       - name: Bump the image tag and open the pull request
         shell: bash
+        working-directory: deploy
         env:
           TAG: ${{ needs.build.outputs.tag }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SOURCE_SHA: ${{ github.sha }}
           SOURCE_REPO: ${{ github.repository }}
         run: |
-          python3 -I scripts/bump_image_tag.py "$ENV_VALUES" "$TAG"
+          python3 -I ../platform/scripts/bump_image_tag.py "$ENV_VALUES" "$TAG"
           if git diff --quiet; then echo "tag already current"; exit 0; fi
           branch="release/${REPOSITORY//\//-}-$TAG"
           git config user.name "env-release-bot"

@@ -1,4 +1,4 @@
-# kind-only values layered on gitops/env/non-prod/payments/checkout/values.yaml (the tag stays in the committed file).
+# kind-only values layered on payments-deploy checkout/values.yaml (the tag stays in the team repository; these kind-only values live in platform-infra, ADR 0020).
 image:
   repository: kind.local/payments/checkout
 replicaCount: 1

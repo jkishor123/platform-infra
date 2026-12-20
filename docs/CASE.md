@@ -45,10 +45,10 @@ Rule of thumb: **the platform reviews *shape and risk*, not *every change*.** In
 
 **Simplest path from "new service" to production:** copy the **golden-path template** (Helm chart, values file, CI workflow), push, and the controller takes over; target: first non-prod deploy within a day **[designed target, unmeasured]**. Details: `gitops/README.md`, ADR 0013.
 
-- **Repos.** One *app repo* per service and the environments tree `gitops/env/<cluster>/<namespace>/<app>/values.yaml`, the only thing Argo CD watches (a folder here, not a second repository). App CI builds, pushes the image and **opens a pull request** changing one line, `image.tag`. **[built as code: chart, examples `payments` and `shop`, workflow template (linted, never run)]**
-- **Promotion and rollback.** Promotion is a pull request approved by the owning team (CODEOWNERS). **Rollback is `git revert`**; Argo CD also self-heals manual edits. A second approver for PCI namespaces is **[designed]**; no prod folder exists. Revert and self-heal are exercised only by the optional local `kind` run.
+- **Repos.** One *app repo* per service, one **deploy repository per team** (`<team>-deploy`: `<service>/values.yaml` only; only that team writes) and the platform repository (chart, projects, ApplicationSets). App CI builds, pushes the image and **opens a pull request** on the team's deploy repository changing one line, `image.tag` (ADR 0020). **[built as code; workflow template linted, never run; permissions modelled on a local Gitea, not GitHub]**
+- **Promotion and rollback.** Promotion is a pull request approved by the owning team (CODEOWNERS of its own repository). **Rollback is `git revert`**; Argo CD also self-heals manual edits. A second approver for PCI namespaces is **[designed]**; no prod folder exists. Revert and self-heal are exercised only by the optional local `kind` run.
 - **Secrets.** Never in Git. The chart's `ExternalSecret` reads SSM parameters through External Secrets Operator. One controller identity can read every team's parameters, so a Kyverno policy limits each `ExternalSecret` to `/<its namespace>/...`; the role's IAM scope is not built (`docs/EXCEPTIONS.md`). **[built as code; IAM designed]**
-- **Sharing a cluster.** Namespace per team with quota and default-deny NetworkPolicy; **one Argo CD AppProject per team** (one namespace, one repository, no cluster-scoped kinds); the ApplicationSet takes project and namespace from the folder path, so a values file cannot target another team. Kyverno baseline policies are table-tested (`docs/TESTING.md`). A separate cluster for card-data workloads is **[designed]**. **[built as code; static checks only]**
+- **Sharing a cluster.** Namespace per team with quota and default-deny NetworkPolicy; **one Argo CD AppProject per team** (one namespace, its own deploy repository plus the platform chart, no cluster-scoped kinds); a platform-owned ApplicationSet per team fixes repository, project and namespace, so a values file cannot target another team. Kyverno baseline policies are table-tested (`docs/TESTING.md`). A separate cluster for card-data workloads is **[designed]**. **[built as code; static checks only]**
 - **Standard vs team choice.** *Standard:* deployment mechanism, chart baseline, registry, secret handling. *Team:* language, internals, replicas and resources within limits, cadence.
 
 **Connecting infrastructure and apps (a service needs a database).** The team adds a catalog-module block; the PR plan shows what will be created; the pipeline applies it. The module **publishes details to SSM at `/<team>/<service>/<env>/<name>/<attribute>`**; the chart's `ExternalSecret` reads the same convention. A contract test (`scripts/check_gitops.py`) fails when a module, the chart or an example disagree. **[built, static; never run against AWS]**
@@ -99,7 +99,7 @@ flowchart LR
   aws -->|4. module publishes DB / queue details| sm[SSM parameters<br/>path convention]
   sm --> eso[External Secrets Operator]
   dev -->|5. app PR| apprepo[(App repo)] --> ci[Build, test, scan,<br/>push image]
-  ci -->|opens PR: image tag bump| envrepo[(gitops/env tree<br/>environments folder)]
+  ci -->|opens PR: image tag bump| envrepo[(team deploy repo<br/>payments-deploy: service/values.yaml)]
   envrepo -->|6. Argo CD pulls| argo[Argo CD<br/>AppProject per team]
   argo --> eks[EKS clusters<br/>namespace per team]
   eso --> eks

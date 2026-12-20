@@ -1,0 +1,19 @@
+flowchart LR
+  dev["payments developer"] -->|"push values.yaml (write access to own repo only)"| prepo[("payments-deploy repo")]
+  srepo[("shop-deploy repo")]
+  plat[("platform-infra repo: chart, projects, ApplicationSets, policies")]
+
+  subgraph cluster["EKS (kind locally)"]
+    argo["Argo CD (read-only credentials)"]
+    appset["payments ApplicationSet (repo, project, namespace fixed)"]
+    proj["AppProject payments: sourceRepos = payments-deploy + platform-infra, one namespace"]
+    kyv["Kyverno admission: non-root, limits, no latest, allowed registry"]
+    subgraph ns["namespace payments"]
+      pods["checkout pods"]
+    end
+  end
+
+  prepo -->|"pull values"| argo
+  plat -->|"pull chart and platform config"| argo
+  srepo -. "not allowed for payments" .-> proj
+  argo --> appset --> proj -->|"render chart + values, apply"| kyv --> pods

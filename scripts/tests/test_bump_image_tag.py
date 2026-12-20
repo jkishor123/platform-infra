@@ -18,7 +18,7 @@ image:
 env:
   tag: not-the-image
 """
-REL = "gitops/env/non-prod/payments/checkout/values.yaml"
+REL = "checkout/values.yaml"
 
 
 def run(cwd, *args):
@@ -55,16 +55,16 @@ class T(unittest.TestCase):
                 self.assertEqual((self.root / REL).read_text(), VALUES)
 
     def test_refused_paths(self):
-        for bad in ("gitops/env/non-prod/payments/checkout/other.yaml", "../x/values.yaml", "gitops/env/non-prod/payments/values.yaml",
-                    "gitops/templates/service/values.yaml", "/etc/passwd", "gitops/env/non-prod/payments/../shop/x/values.yaml"):
+        for bad in ("checkout/other.yaml", "../x/values.yaml", "values.yaml", "a/b/values.yaml", "gitops/templates/service/values.yaml",
+                    "/etc/passwd", "checkout/../shop/values.yaml", "Checkout/values.yaml", ".github/values.yaml"):
             with self.subTest(bad):
                 self.assertEqual(run(self.root, bad, "1.0.1").returncode, 2)
 
     def test_symlink_is_refused(self):
-        other = self.root / "gitops/env/non-prod/payments/other"
+        other = self.root / "other"
         other.mkdir()
         os.symlink(self.root / REL, other / "values.yaml")
-        self.assertEqual(run(self.root, "gitops/env/non-prod/payments/other/values.yaml", "2.0.0").returncode, 2)
+        self.assertEqual(run(self.root, "other/values.yaml", "2.0.0").returncode, 2)
 
     def test_zero_or_two_tag_lines_in_image_block(self):
         (self.root / REL).write_text(VALUES.replace('  tag: "1.0.0"   # keep me\n', ""))
@@ -73,10 +73,11 @@ class T(unittest.TestCase):
         self.assertEqual(run(self.root, REL, "1.0.1").returncode, 2)
 
     def test_real_examples_bump_cleanly(self):
-        for rel in ("gitops/env/non-prod/payments/checkout/values.yaml", "gitops/env/non-prod/shop/storefront/values.yaml"):
+        for team, svc in (("payments", "checkout"), ("shop", "storefront")):
+            rel = f"{svc}/values.yaml"
             p = self.root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text((REPO / rel).read_text())
+            p.write_text((REPO / f"examples/team-repos/{team}/{svc}/values.yaml").read_text())
             self.assertEqual(run(self.root, rel, "7.7.7").returncode, 0)
             self.assertIn('tag: "7.7.7"', p.read_text())
 

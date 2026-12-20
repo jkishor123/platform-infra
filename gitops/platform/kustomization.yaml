@@ -10,7 +10,8 @@ resources:
   - projects/default.yaml
   - projects/payments.yaml
   - projects/shop.yaml
-  - applicationsets/non-prod.yaml
+  - applicationsets/teams/payments.yaml
+  - applicationsets/teams/shop.yaml
   - monitoring/namespace.yaml
   - monitoring/networkpolicy.yaml
   - monitoring/grafana-datasources.yaml

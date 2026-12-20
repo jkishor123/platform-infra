@@ -1,6 +1,6 @@
 # kind-only overlay on gitops/platform (ADR 0018). The committed layer is untouched; this file is the whole list of differences:
-#   1. repository URL: the in-cluster git server instead of GitHub (ApplicationSet, both team AppProjects)
-#   2. ApplicationSet: a second, optional values file per app (local/kind/values/<team>/<service>.yaml) for the local image name
+#   1. repository URLs: the in-cluster Gitea (ADR 0020) instead of GitHub (the two team ApplicationSets, the AppProjects)
+#   2. ApplicationSets: a third source and an optional values file per app (platform-infra:local/kind/values/<team>/<service>.yaml) for the local image name
 #   3. registry allow-list: the local image prefix is ADDED; the ECR rule stays (the real policy file is not edited)
 #   4. secret store: a `fake` provider holding the values the examples read, because there is no AWS
 # Argo CD (the `platform` Application) renders this directory; at first bootstrap `kubectl apply -k` does the same.
@@ -9,34 +9,53 @@ kind: Kustomization
 resources:
   - ../../../gitops/platform
 patches:
-  - target: {group: argoproj.io, kind: ApplicationSet, name: non-prod}
+  - target: {group: argoproj.io, kind: ApplicationSet, name: team-payments}
     patch: |-
-      - {op: replace, path: /spec/generators/0/git/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
-      - {op: replace, path: /spec/template/spec/sources/0/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
-      - {op: replace, path: /spec/template/spec/sources/1/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/generators/0/git/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/payments-deploy.git"}
+      - {op: replace, path: /spec/template/spec/sources/0/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
+      - {op: replace, path: /spec/template/spec/sources/1/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/payments-deploy.git"}
+      # a third source: the kind-only values live in platform-infra (local/kind/values/payments/<app>.yaml), layered AFTER the team's values
+      - op: add
+        path: /spec/template/spec/sources/-
+        value: {repoURL: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git", targetRevision: main, ref: kindvalues}
       - op: add
         path: /spec/template/spec/sources/0/helm/valueFiles/-
-        value: "$values/local/kind/values/{{ index .path.segments 3 }}/{{ index .path.segments 4 }}.yaml"
+        value: "$kindvalues/local/kind/values/payments/{{ .path.basename }}.yaml"
       - {op: add, path: /spec/template/spec/sources/0/helm/ignoreMissingValueFiles, value: true}
   - target: {group: argoproj.io, kind: AppProject, name: payments}
     patch: |-
-      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/sourceRepos/0, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/payments-deploy.git"}
+      - {op: replace, path: /spec/sourceRepos/1, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
+  - target: {group: argoproj.io, kind: ApplicationSet, name: team-shop}
+    patch: |-
+      - {op: replace, path: /spec/generators/0/git/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/shop-deploy.git"}
+      - {op: replace, path: /spec/template/spec/sources/0/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
+      - {op: replace, path: /spec/template/spec/sources/1/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/shop-deploy.git"}
+      # a third source: the kind-only values live in platform-infra (local/kind/values/shop/<app>.yaml), layered AFTER the team's values
+      - op: add
+        path: /spec/template/spec/sources/-
+        value: {repoURL: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git", targetRevision: main, ref: kindvalues}
+      - op: add
+        path: /spec/template/spec/sources/0/helm/valueFiles/-
+        value: "$kindvalues/local/kind/values/shop/{{ .path.basename }}.yaml"
+      - {op: add, path: /spec/template/spec/sources/0/helm/ignoreMissingValueFiles, value: true}
   - target: {group: argoproj.io, kind: AppProject, name: shop}
     patch: |-
-      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/sourceRepos/0, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/shop-deploy.git"}
+      - {op: replace, path: /spec/sourceRepos/1, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
   - target: {group: argoproj.io, kind: AppProject, name: platform}
     patch: |-
-      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/sourceRepos/0, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
   - target: {group: argoproj.io, kind: Application, name: platform}
     patch: |-
-      - {op: replace, path: /spec/source/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/source/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
       - {op: replace, path: /spec/source/path, value: local/kind/platform}
-  # `gitserver` and kind's `local-path-storage` (its volume-helper pod uses hostPath and runs as root) exist only on kind: exempt them from the baseline policies exactly like the other platform namespaces.
+  # `gitea` and kind's `local-path-storage` (its volume-helper pod uses hostPath and runs as root) exist only on kind: exempt them from the baseline policies exactly like the other platform namespaces.
   - target: {group: policies.kyverno.io, kind: ValidatingPolicy}
     patch: |-
       - op: replace
         path: /spec/matchConditions/0/expression
-        value: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets', 'monitoring', 'gitserver', 'local-path-storage'])"
+        value: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets', 'monitoring', 'gitea', 'local-path-storage'])"
   - target: {group: policies.kyverno.io, kind: ValidatingPolicy, name: restrict-image-registries}
     patch: |-
       - op: replace

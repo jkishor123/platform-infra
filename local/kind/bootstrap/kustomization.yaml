@@ -6,8 +6,8 @@ resources:
 patches:
   - target: {group: argoproj.io, kind: Application, name: platform}
     patch: |-
-      - {op: replace, path: /spec/source/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/source/repoURL, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}
       - {op: replace, path: /spec/source/path, value: local/kind/platform}
   - target: {group: argoproj.io, kind: AppProject, name: platform}
     patch: |-
-      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/sourceRepos/0, value: "http://gitea-http.gitea.svc.cluster.local:3000/zeal/platform-infra.git"}

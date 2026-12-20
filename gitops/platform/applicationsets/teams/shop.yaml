@@ -1,0 +1,50 @@
+# The ONLY ApplicationSet of the shop team (ADR 0020). It is platform-owned: the repositories, the AppProject and the destination namespace
+# below are LITERALS and never come from a file in the team's repository. The team repository can influence two things only: which
+# folders exist (each folder is one app, named shop-<folder>) and what is inside <folder>/values.yaml (the golden-path chart's inputs).
+# The chart is read from platform-infra (read-only for teams); the values from the team's own deploy repository (`$values`).
+# scripts/check_gitops.py enforces: one ApplicationSet per team, literal repo/project/namespace, no reference to another team's repo.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: team-shop
+  namespace: argocd
+  labels:
+    team: shop
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/jkishor123/shop-deploy.git
+        revision: main
+        directories:
+          - path: "*"
+          - path: ".*"       # no hidden folder (.github, .git) becomes an app
+            exclude: true
+  template:
+    metadata:
+      name: 'shop-{{ .path.basename }}'
+      labels:
+        team: shop
+    spec:
+      project: shop
+      sources:
+        - repoURL: https://github.com/jkishor123/platform-infra.git
+          targetRevision: main
+          path: gitops/templates/service
+          helm:
+            valueFiles:
+              - $values/{{ .path.path }}/values.yaml
+        - repoURL: https://github.com/jkishor123/shop-deploy.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: shop
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - PruneLast=true

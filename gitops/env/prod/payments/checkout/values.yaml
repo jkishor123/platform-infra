@@ -1,6 +1,6 @@
-# DORMANT EXAMPLE (ADR 0018): the shape of a production environment folder. Nothing syncs it: the only ApplicationSet in the platform
-# kustomization watches gitops/env/non-prod/ (applicationsets/prod.example.yaml is not listed in any kustomization).
-# Differences from non-prod: a prod account's registry, an immutable release tag chosen by promotion, and two or more replicas.
+# DORMANT EXAMPLE (ADR 0018, ADR 0020): the shape of a production folder (it would live on the `release` branch of payments-deploy). Nothing syncs
+# it: applicationsets/teams/payments-prod.example.yaml is not listed in any kustomization.
+# Differences from the non-prod example values: a prod account registry, an immutable release tag chosen by promotion, two or more replicas.
 team: payments
 service: checkout
 environment: prod

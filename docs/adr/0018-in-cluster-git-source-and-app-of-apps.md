@@ -1,6 +1,6 @@
 # ADR 0018: In-cluster git source for the kind demo, a kustomize overlay, and an app-of-apps for the platform layer
 
-- Status: accepted (owner-approved plan, 2026-12-20)
+- Status: accepted (owner-approved plan, 2026-12-20). **Decision 1 (the git daemon) and the `non-prod` ApplicationSet are superseded by ADR 0020** (Gitea, one deploy repository and one ApplicationSet per team); decisions 2-4 stand
 - Date: 2026-12-20
 
 ## Context
@@ -35,7 +35,7 @@ Chosen: B. The root Application is the only object applied by hand (`gitops/boot
 The baseline policies cover **every** namespace except an explicit exempt list in each policy's `matchConditions` (`kube-system`, `kube-public`, `kube-node-lease`, `argocd`, `kyverno`, `external-secrets`). Decision: add `monitoring` to that list in the real policies (the observability stack of ADR 0019 is platform-owned and runs images and privileges no team policy fits: node-exporter needs hostPath), and exempt `gitserver` (kind only) through the kind overlay. Teams are not affected: no tenant namespace is exempt. Alternatives rejected: editing the policies per workload (a long exception list), or labelling `monitoring` as a tenant (it would then need an AppProject and a team). The exemption is a reviewed change to seven files (CODEOWNERS platform + security). `scripts/check_gitops.py` fails if the seven lists differ from each other or from the platform list, if a tenant namespace is exempt, or if a platform namespace carries the tenant label.
 
 ## Consequences
-- The long-lived demo and `local/run-gitops.sh` coexist; the latter is unchanged.
+- The long-lived demo replaced `local/run-gitops.sh`, which was retired in ADR 0020's run (its extra assertions - secrets contract, Kyverno admission denials, self-heal, project boundaries - moved into `local/run-access.sh`).
 - The demo proves Git-to-cluster mechanics, refusal of a bad tag and rollback by `git revert` against the real chart, ApplicationSet, AppProjects and Kyverno policies, with these differences: a local image prefix, a fake secret store, one replica, no HPA.
 - The git server loses its data when its pod restarts; `local/seed-gitserver.sh` restores it from the working tree.
 

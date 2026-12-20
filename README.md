@@ -68,7 +68,7 @@ enforces this in `make check` and CI (ADR 0014; it checks code, not plans). Team
 
 ## Application delivery (GitOps reference layer)
 
-`gitops/` holds what Part 2 of the case describes: one Argo CD AppProject per team (one namespace, one repository, no cluster-scoped kinds), an ApplicationSet that creates an Application per `gitops/env/<cluster>/<namespace>/<app>` folder, Kyverno baseline policies, the golden-path Helm chart, a workflow template that opens the image-tag pull request, and example apps for `payments` and `shop`. Rollback is a `git revert`. **No cluster exists and nothing has been deployed.** It is checked statically by `make gitops-check` (chart lint and render, `kubeconform` with vendored schemas, `kyverno test` with negative controls, `scripts/check_gitops.py`, which also checks that the secret paths the chart reads are paths a catalog module publishes) and, optionally, by `local/run-gitops.sh` on a throwaway `kind` cluster (never in CI; see `docs/TESTING.md` for its last result and what it does not prove). Details: [`gitops/README.md`](gitops/README.md) and [ADR 0013](docs/adr/0013-gitops-scope-and-tenancy.md).
+`gitops/` holds what Part 2 of the case describes: one Argo CD AppProject per team (one namespace, only its own deploy repository plus the platform chart, no cluster-scoped kinds), one platform-owned ApplicationSet per team that creates an Application per folder of the team's deploy repository (`<team>-deploy`, ADR 0020), Kyverno baseline policies, the golden-path Helm chart, a workflow template that opens the image-tag pull request, and example apps for `payments` and `shop`. Rollback is a `git revert`. **No cluster exists and nothing has been deployed.** It is checked statically by `make gitops-check` (chart lint and render, `kubeconform` with vendored schemas, `kyverno test` with negative controls, `scripts/check_gitops.py`, which also checks that the secret paths the chart reads are paths a catalog module publishes) and, optionally, on local `kind` clusters with an in-cluster Gitea (`local/run-demo.sh`, `local/run-access.sh`; never in CI; see `docs/TESTING.md` for the last results and what they do not prove). Details: [`gitops/README.md`](gitops/README.md) and [ADR 0013](docs/adr/0013-gitops-scope-and-tenancy.md).
 
 ## How changes flow (CI/CD)
 
@@ -96,7 +96,7 @@ make check-fast    # formatting, lint, script tests, workflow linters
 ./local/run-tags.sh       # Moto + scratch git repo: a team stack fetches a module by git tag (file://) and the release rules
 ./local/run-eks.sh        # Moto: EKS module, cluster and node group only (LocalStack has no EKS on our licence)
 make gitops-check         # helm, kubeconform, kyverno test, GitOps rules (part of make check; no cluster)
-./local/run-gitops.sh     # OPTIONAL, never in CI: throwaway kind cluster with Argo CD, Kyverno, External Secrets (about 10 minutes, pulls images)
+./local/run-access.sh     # OPTIONAL, never in CI: kind cluster zeal-access with Gitea, Argo CD, Kyverno: per-team repository access, deployment and Argo CD refusals (about 20 minutes, pulls images)
 ```
 `make docs` regenerates the input/output tables in every module README; `make docs-check` (part of the gate) fails when one is stale. Dependency updates (actions, CI tools, providers, the Moto image) are done by hand: there is no Dependabot, to keep the Actions tab to the real checks (see `docs/EXCEPTIONS.md`).
 
@@ -109,11 +109,30 @@ Needs Terraform 1.15.x, Python 3 (a venv with checkov, parliament, zizmor and Py
 | [`docs/CASE.md`](docs/CASE.md) | The design document, diagram, two decision records, assumptions and questions |
 | [`docs/TESTING.md`](docs/TESTING.md) | What is tested where (static, mocked, model, Moto, LocalStack) and what is not tested |
 | [`docs/EXCEPTIONS.md`](docs/EXCEPTIONS.md) | Checkov skips, emulator-only switches, SCP exemptions, accepted risks, placeholders, open gaps |
-| [`docs/adr/`](docs/adr) | Decision records 0001-0017 (account creation, orchestration, OIDC, state, SCPs, audit, access, networking, detection and FinOps, pipeline hardening, module versioning, GitOps scope and tenancy, team-stack policy, EKS module, team IAM roles and databases in the catalog, detection completion and the organization-principal guard) |
+| [`docs/adr/`](docs/adr) | Decision records 0001-0020 (account creation, orchestration, OIDC, state, SCPs, audit, access, networking, detection and FinOps, pipeline hardening, module versioning, GitOps scope and tenancy, team-stack policy, EKS module, team IAM roles and databases in the catalog, detection completion and the organization-principal guard, in-cluster git source and app-of-apps, observability stack, one deploy repository per team) |
 | [`docs/PLAN.md`](docs/PLAN.md) | The original plan: options considered, scoring and the build order |
 | [`docs/runbooks/`](docs/runbooks) | Bootstrap, human access and break-glass, importing an existing organization, state recovery, rolling back an infrastructure change |
 | [`docs/spike/SUMMARY.md`](docs/spike/SUMMARY.md) | What each emulator can and cannot do |
 | [`CLAUDE.md`](CLAUDE.md) | Binding project requirements and engineering guardrails |
+
+## Diagrams
+
+Three views of the platform. Each image links to the full page, which adds the guardrails table, the access matrix and what stops each attempt.
+GitHub shows `.html` files as source, so the links open in a browser only after GitHub Pages is switched on for this repository (Settings > Pages > Deploy from a branch > `main` or your branch, folder `/docs`); until then open the file locally.
+
+| Diagram | Page |
+|---|---|
+| Organisation: OUs and accounts | [`aws-setup.html`](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html) · [source](docs/diagrams/aws-setup.html) |
+| Connectivity: hub Transit Gateway, one route table per environment | [`aws-setup.html`](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html) · [source](docs/diagrams/aws-setup.html) |
+| Team deployment with Argo CD: repos, projects, namespaces, permissions | [`team-deploy.html`](https://jkishor123.github.io/platform-infra/diagrams/team-deploy.html) · [source](docs/diagrams/team-deploy.html) |
+
+[![Organisation: OUs and accounts](docs/diagrams/aws-org.png)](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html)
+
+[![Connectivity: hub Transit Gateway](docs/diagrams/aws-network.png)](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html)
+
+[![Team deployment with Argo CD](docs/diagrams/team-deploy.png)](https://jkishor123.github.io/platform-infra/diagrams/team-deploy.html)
+
+The developer workflow diagram is the Mermaid block in [`docs/CASE.md`](docs/CASE.md) (source: `docs/diagrams/workflow.mmd`). The images are screenshots; regenerate them after changing a page.
 
 ## Engineering rules enforced here
 
