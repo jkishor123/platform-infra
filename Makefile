@@ -31,7 +31,7 @@ STACKS  := live/_org live/shared/tooling/state live/shared/tooling/ci-roles live
 STACK_TESTS := live/_org/alerts live/non-prod/sandbox/alerts live/shared/access/identity-center live/shared/github live/shared/security/alerts
 STANDALONE_MODULES := $(filter-out modules/state/backend modules/audit/log-archive,$(MODULES))
 
-.PHONY: gitops-check gitops-scripts gitops-helm gitops-kubeconform gitops-kyverno docs docs-checkintegration-tags integration-eks integration-baseline check check-fast fmt-check validate lint security unit integration workflows scripts-test scp-lint clean-tf
+.PHONY: kind-up kind-down kind-demo kind-demo-flow gitops-kustomize gitops-check gitops-scripts gitops-helm gitops-kubeconform gitops-kyverno docs docs-checkintegration-tags integration-eks integration-baseline check check-fast fmt-check validate lint security unit integration workflows scripts-test scp-lint clean-tf
 # Fast inner loop (no provider loads): run while editing. `check` is the full gate (same as CI).
 check-fast: fmt-check lint docs-check scripts-test workflows gitops-check
 check: fmt-check validate lint docs-check security unit scripts-test scp-lint workflows gitops-check
@@ -93,6 +93,8 @@ scripts-test:
 	python3 -I scripts/release_module.py changelogs
 	python3 -I scripts/tests/test_drift_owners.py
 	python3 -I scripts/tests/test_bump_image_tag.py
+	python3 -I examples/apps/checkout/test_app.py
+	python3 -I examples/apps/shop/test_app.py
 	python3 -I scripts/tests/test_adoption_metrics.py
 	python3 -I scripts/tests/test_check_org_principals.py
 	python3 -I scripts/check_org_principals.py
@@ -123,12 +125,30 @@ integration-baseline:
 integration-gitops:
 	local/run-gitops.sh
 
+# The long-lived kind demo (ADR 0018, 0019). OPTIONAL, never in CI. `kind-demo` is the whole harness (creates and deletes its own cluster);
+# `kind-up` keeps a cluster for hands-on use (Argo CD, Grafana by port-forward); `kind-down` deletes it.
+kind-up:
+	local/bootstrap-kind.sh && local/build-apps.sh
+kind-demo-flow:
+	local/demo-flow.sh
+kind-down:
+	kind delete cluster --name zeal-demo
+kind-demo:
+	local/run-demo.sh
+
 # GitOps layer (ADR 0013): no cluster, no network. Needs helm and kubeconform (on PATH, or HELM= / KUBECONFORM=), the kyverno CLI and PyYAML.
 # Schemas are vendored under gitops/schemas, so kubeconform never downloads anything.
 GITOPS_VALUES := $(sort $(wildcard gitops/env/*/*/*/values.yaml))
-GITOPS_PLATFORM := $(wildcard gitops/platform/tenants/*.yaml gitops/platform/projects/*.yaml gitops/platform/applicationsets/*.yaml gitops/platform/external-secrets/*.yaml gitops/platform/kyverno/policies/*.yaml)
+GITOPS_PLATFORM := $(wildcard gitops/bootstrap/platform-*.yaml gitops/platform/tenants/*.yaml gitops/platform/projects/*.yaml gitops/platform/applicationsets/*.yaml gitops/platform/external-secrets/*.yaml gitops/platform/kyverno/policies/*.yaml)
 KC_ARGS := -strict -summary -kubernetes-version 1.37.0 -schema-location 'gitops/schemas/k8s/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' -schema-location 'gitops/schemas/crds/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-gitops-check: gitops-scripts gitops-helm gitops-kubeconform gitops-kyverno
+gitops-check: gitops-scripts gitops-helm gitops-kubeconform gitops-kustomize gitops-kyverno
+
+# The platform layer and the kind overlay must build, validate against the vendored schemas, and the overlay's local values must not leak into the real layer.
+KUBECTL ?= kubectl
+gitops-kustomize:
+	@for d in gitops/bootstrap gitops/platform local/kind/bootstrap local/kind/platform; do $(KUBECTL) kustomize $$d | $(KUBECONFORM) $(KC_ARGS) - || { echo "kustomize/kubeconform failed for $$d"; exit 1; }; done
+	@for d in gitops/bootstrap gitops/platform; do if $(KUBECTL) kustomize $$d | grep -qE 'kind\.local|gitserver'; then echo "kind-only values leaked into $$d"; exit 1; fi; done; echo "kind overlay stays out of the real layer"
+	@if $(KUBECTL) kustomize gitops/platform | grep -qE 'prod-eks|name: prod$$'; then echo "a prod example is applied by gitops/platform"; exit 1; else echo "dormant prod example is not applied"; fi
 
 gitops-scripts:
 	HELM=$(HELM) $(PYTHON) scripts/tests/test_check_gitops.py
@@ -142,6 +162,7 @@ gitops-helm:
 # Rendered examples go to kubeconform on stdin (no temp files); the platform manifests are validated in place; invalid fixtures must be rejected.
 gitops-kubeconform:
 	@for v in $(GITOPS_VALUES); do ns=$$(echo $$v | cut -d/ -f4); app=$$(echo $$v | cut -d/ -f5); $(HELM) template $$app gitops/templates/service -n $$ns -f $$v | $(KUBECONFORM) $(KC_ARGS) - || exit 1; done
+	@for v in $(GITOPS_VALUES); do ns=$$(echo $$v | cut -d/ -f4); app=$$(echo $$v | cut -d/ -f5); k=local/kind/values/$$ns/$$app.yaml; if [ -f $$k ]; then $(HELM) template $$app gitops/templates/service -n $$ns -f $$v -f $$k | $(KUBECONFORM) $(KC_ARGS) - || exit 1; fi; done; echo 'kind values render and validate (ServiceMonitor included)'
 	$(KUBECONFORM) $(KC_ARGS) $(GITOPS_PLATFORM)
 	@for f in scripts/tests/fixtures/gitops/bad-*.yaml; do if $(KUBECONFORM) $(KC_ARGS) $$f >/dev/null 2>&1; then echo "negative control FAILED: kubeconform accepted $$f"; exit 1; fi; done; echo "negative controls ok (invalid fixtures rejected)"
 

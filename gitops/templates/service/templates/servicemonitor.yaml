@@ -1,0 +1,20 @@
+{{- if .Values.metrics.serviceMonitor.enabled }}
+# Optional (ADR 0019): the Prometheus Operator scrapes the service's /metrics. The CRD comes with the platform's kube-prometheus-stack; the team
+# AppProject whitelists this kind. Off by default so a cluster without the operator can still run the chart.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Values.service }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  targetLabels: [team]   # copied from the Service so every series says which team owns it
+  endpoints:
+    - port: http
+      path: {{ .Values.metrics.path | quote }}
+      interval: {{ .Values.metrics.serviceMonitor.interval | quote }}
+{{- end }}

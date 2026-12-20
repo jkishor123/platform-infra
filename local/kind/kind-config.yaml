@@ -1,0 +1,5 @@
+# One control-plane node (the demo is small; Docker Desktop memory is shared with everything else).
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane

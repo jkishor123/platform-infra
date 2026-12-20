@@ -1,16 +1,20 @@
 # gitops/: the application-delivery layer (ADR 0013)
 
 A reference layer for Part 2 of the case: how a team gets a service onto a shared EKS cluster without a ticket, and how it rolls back.
-**No cluster exists.** What is proven here is static (schemas, policy tests, a rule checker) and, optionally, a throwaway `kind` cluster
-(`local/run-gitops.sh`); see `docs/TESTING.md` for the exact split.
+**No real cluster exists.** What is proven here is static (schemas, policy tests, a rule checker) and, optionally, local `kind` clusters
+(`local/run-gitops.sh`, and the long-lived demo `local/run-demo.sh` with in-cluster git, apps and observability, ADRs 0018 and 0019); see `docs/TESTING.md` for the exact split.
 
 ```
 gitops/
   versions.env            pinned chart versions and sha256 digests (platform + security own it)
-  platform/               owned by platform + security
+  bootstrap/              the ONLY objects applied by hand, once per cluster: the `platform` AppProject and the root Application (app-of-apps, ADR 0018)
+  platform/               owned by platform + security (Argo CD applies it from Git after the bootstrap)
+    apps/                   platform Applications: kube-prometheus-stack, Loki, Grafana Alloy (pinned charts, `platform` project, ADR 0019)
+    monitoring/             the monitoring namespace, its NetworkPolicy, the Grafana Loki datasource and the service dashboard (ConfigMaps)
     argocd/values.yaml      Helm values for the Argo CD chart (no SSO or hostname: per cluster)
     projects/               one AppProject per team (+ a locked `default`): one repository, one namespace, no cluster-scoped kinds, a kind whitelist
-    applicationsets/        non-prod.yaml: one Application per gitops/env/non-prod/<namespace>/<app> folder; project and namespace come from the path
+    applicationsets/        non-prod.yaml: one Application per gitops/env/non-prod/<namespace>/<app> folder; project and namespace come from the path.
+                            prod.example.yaml is a DORMANT example (not in any kustomization; release branch, manual sync, a prod cluster)
     tenants/                the team namespace, quota, default LimitRange, default-deny NetworkPolicy
     kyverno/policies/       baseline ValidatingPolicies: non-root, no latest tag, limits, no hostPath/privileged, team label, registry allow-list, ExternalSecret paths
     kyverno/tests/          `kyverno test` cases: 81 expectations, each bad fixture breaks exactly one rule
@@ -54,11 +58,15 @@ Workload identity is EKS Pod Identity: the chart creates a ServiceAccount named 
 
 ## Bootstrap order (per cluster, once, by the platform team)
 1. Install External Secrets, Kyverno and Argo CD from the pinned charts (`versions.env`; verify each archive's sha256 first). Argo CD uses `platform/argocd/values.yaml`.
-2. `kubectl apply -k gitops/platform` (namespaces, projects, ApplicationSet, policies, the store).
-3. From then on Argo CD watches this repository; changes to `gitops/platform` are applied by hand (platform and security approve them) until a platform-owned Application is added (not built).
+2. `kubectl apply -k gitops/bootstrap`: the `platform` AppProject and the root Application. **That is the last thing applied by hand.** The root Application syncs `gitops/platform` (namespaces, projects, ApplicationSet, policies, the store, the observability Applications) with prune and self-heal, so a platform change is a reviewed pull request (CODEOWNERS platform + security), not a `kubectl apply`.
+3. Per cluster, outside Git: the Grafana admin Secret (`monitoring/grafana-admin`, keys `admin-user`, `admin-password`). The kind bootstrap generates one; on a real cluster it comes from the secret store.
+
+`local/bootstrap-kind.sh` does steps 1-3 on a local `kind` cluster, idempotently (a second run changes nothing), with an in-cluster git server standing in for GitHub and the overlay `local/kind/` (ADR 0018). `local/run-demo.sh` is the whole end-to-end harness.
+
+**What remains manual or unbuilt:** the real repository URL, registry account and team placeholders (`docs/EXCEPTIONS.md` section 5); on a real cluster the bootstrap itself (steps 1-2) and the admin Secret; SSO; the production observability design (S3-backed Loki, retention, HA, Alertmanager); EKS Pod Identity associations; the prod promotion flow (the dormant `prod.example.yaml` only shows the shape).
 
 ## Checks
-`make gitops-check` (also part of `make check` and the CI job `GitOps manifests`; needs `helm`, `kubeconform`, the `kyverno` CLI and PyYAML): chart lint and render with each example's values, `kubeconform -strict` with the vendored schemas, `kyverno test` plus a flipped-expectation control, the chart output run through `kyverno apply`, and `scripts/check_gitops.py` (57 rule tests, each with a negative control). `local/run-gitops.sh` is the optional `kind` run, never in CI.
+`make gitops-check` (also part of `make check` and the CI job `GitOps manifests`; needs `helm`, `kubeconform`, the `kyverno` CLI and PyYAML): chart lint and render with each example's values, `kubeconform -strict` with the vendored schemas, `kyverno test` plus a flipped-expectation control, the chart output run through `kyverno apply`, and `scripts/check_gitops.py` (57 rule tests, each with a negative control). `make gitops-kustomize` builds the real and the kind overlay layers and validates both (and checks the kind-only values stay out of the real layer). `local/run-gitops.sh` and `local/run-demo.sh` are the optional `kind` runs, never in CI.
 
 ## Placeholders
 Repository URL `jkishor123/platform-infra`, registry account `000000000000`, team names `payments` and `shop`, and `@your-org/...` CODEOWNERS teams: see `docs/EXCEPTIONS.md` section 5.

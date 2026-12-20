@@ -10,3 +10,5 @@ externalSecret:
   data:
     - {secretKey: JOBS_QUEUE_URL, resource: jobs, attribute: queue_url}
     - {secretKey: UPLOADS_BUCKET, resource: uploads, attribute: bucket_name}
+networkPolicy:
+  ingressFromNamespaces: [shop]   # the storefront calls /pay

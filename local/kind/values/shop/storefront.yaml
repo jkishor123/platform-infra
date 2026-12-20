@@ -1,0 +1,7 @@
+# kind-only values layered on gitops/env/non-prod/shop/storefront/values.yaml (the tag stays in the committed file).
+image:
+  repository: kind.local/shop/storefront
+replicaCount: 1
+autoscaling: {enabled: false}
+metrics:
+  serviceMonitor: {enabled: true, interval: 15s}   # the kind cluster runs the Prometheus Operator

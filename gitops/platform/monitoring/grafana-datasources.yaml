@@ -1,0 +1,19 @@
+# Grafana datasources provisioned from Git (ADR 0019): the Grafana sidecar loads every ConfigMap in this namespace labelled grafana_datasource.
+# The Prometheus datasource (uid `prometheus`) is provisioned by the kube-prometheus-stack chart itself.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasource-loki
+  namespace: monitoring
+  labels:
+    grafana_datasource: "1"
+data:
+  loki.yaml: |
+    apiVersion: 1
+    datasources:
+      - name: Loki
+        uid: loki
+        type: loki
+        access: proxy
+        url: http://loki.monitoring.svc.cluster.local:3100
+        isDefault: false

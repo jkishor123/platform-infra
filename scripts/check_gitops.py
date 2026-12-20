@@ -15,6 +15,11 @@ Rules (each has a failing test in scripts/tests/test_check_gitops.py):
   rendered    `helm template` of every example renders only kinds the team's AppProject whitelists, never a cluster-scoped kind,
               and only into the team's namespace
   owners      CODEOWNERS gives each env/<cluster>/<namespace>/ to the team alone and gitops/platform, gitops/templates to platform + security
+  platform    chart pins (versions.env agrees with every platform Application); the `platform` AppProject (gitops/bootstrap, ADR 0018) is the only project with cluster-scoped kinds: one repository (the platform one),
+              the in-cluster server, an explicit namespace list, no wildcard server or namespace; every Application under gitops/platform and
+              gitops/bootstrap uses it, and the root Application is automated without a finalizer (deleting it must not delete the platform);
+              teams cannot name a project `platform`; no platform namespace carries the tenant label; every Kyverno policy exempts the same
+              platform namespaces and no tenant namespace; a *.example.yaml (dormant prod example) is never listed in a kustomization
   schemas     vendored kubeconform schemas still match gitops/schemas/SHA256SUMS
   contract    every ExternalSecret key the examples read is a path a catalog module instance in live/ publishes (see contract())
 
@@ -49,6 +54,14 @@ CLUSTER_SCOPED = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResou
                   "PriorityClass", "IngressClass", "RuntimeClass", "Node", "APIService", "ClusterPolicy", "ValidatingPolicy", "MutatingPolicy",
                   "ClusterSecretStore", "ClusterExternalSecret", "AppProject", "Application", "ApplicationSet"}
 APP_KINDS = {"Application", "ApplicationSet"}
+IN_CLUSTER = "https://kubernetes.default.svc"
+TENANT_LABEL = "platform.ztask.com/tenant"
+# Namespaces the platform owns: never tenants. The Kyverno policies exempt exactly these (plus `gitserver`, which exists only on kind and is
+# exempted by the kind overlay), see EXEMPT_REQUIRED.
+EXEMPT_REQUIRED = {"kube-system", "kube-public", "kube-node-lease", "argocd", "kyverno", "external-secrets", "monitoring"}
+PLATFORM_NAMESPACES = EXEMPT_REQUIRED | {"gitserver", "local-path-storage"}
+PLATFORM_DEST_NS = {"argocd", "monitoring"}       # namespaces the platform AppProject may deploy into besides the tenant namespaces
+PLATFORM_CHART_REPOS = {"https://prometheus-community.github.io/helm-charts", "https://grafana.github.io/helm-charts"}  # Helm repositories platform Applications may use (ADR 0019)
 CONTAINER_PATHS = (("spec", "template", "spec"), ("spec", "jobTemplate", "spec", "template", "spec"))
 
 
@@ -89,12 +102,14 @@ def split_image(image):
 
 
 def render(root, ns, app, values):
+    """values: one file or a list of files (later wins, like Argo CD's valueFiles)."""
+    values = values if isinstance(values, (list, tuple)) else [values]
     helm = os.environ.get("HELM") or shutil.which("helm")
     if not helm:
         raise RuntimeError("helm not found (set HELM or install it): the rendered-output rules need it")
-    r = subprocess.run([helm, "template", app, str(Path(root) / CHART_DIR), "-n", ns, "-f", str(values)], capture_output=True, text=True)
+    r = subprocess.run([helm, "template", app, str(Path(root) / CHART_DIR), "-n", ns] + [a for v in values for a in ("-f", str(v))], capture_output=True, text=True)
     if r.returncode:
-        raise ValueError(f"helm template failed for {values}: {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode}")
+        raise ValueError(f"helm template failed for {', '.join(map(str, values))}: {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else r.returncode}")
     return [d for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)]
 
 
@@ -110,6 +125,8 @@ def check_projects(root, errs):
     for name, (f, d) in projects.items():
         where, spec = rel(root, f), d.get("spec") or {}
         repos, dests = spec.get("sourceRepos"), spec.get("destinations")
+        if name == "platform":
+            errs.append(f"{where}: `platform` is reserved for the platform AppProject (gitops/bootstrap); a team cannot use it")
         if name == "default":
             if repos != [] or dests != []:
                 errs.append(f"{where}: the default project must be locked (sourceRepos: [] and destinations: [])")
@@ -185,11 +202,117 @@ def check_apps(root, projects, errs):
             if d.get("kind") not in APP_KINDS:
                 continue
             where = f"{rel(root, f)} ({d['kind']} {get(d, 'metadata', 'name')})"
-            if d["kind"] == "Application":
+            if d["kind"] == "Application" and (get(d, "spec", "project") == "platform" or parts[:2] in (("gitops", "platform"), ("gitops", "bootstrap"))):
+                check_platform_app(where, d, errs)
+            elif d["kind"] == "Application":
                 check_app_spec(root, where, d.get("spec") or {}, projects, errs, literal=True)
             else:
                 check_appset(root, where, d, projects, errs, found)
     return found
+
+
+def platform_repos():
+    return {REPO_URL} | PLATFORM_CHART_REPOS
+
+
+def check_platform_app(where, d, errs):
+    spec = d.get("spec") or {}
+    if spec.get("project") != "platform":
+        errs.append(f"{where}: Applications under gitops/platform and gitops/bootstrap must use the `platform` project (got {spec.get('project')!r})")
+    if get(spec, "destination", "server") != IN_CLUSTER:
+        errs.append(f"{where}: destination must be the in-cluster server")
+    srcs = spec.get("sources") or ([spec["source"]] if spec.get("source") else [])
+    if not srcs:
+        errs.append(f"{where}: no source")
+    for s_ in srcs:
+        if s_.get("repoURL") not in platform_repos():
+            errs.append(f"{where}: source repo {s_.get('repoURL')!r} is not the platform repository or an allowed chart repository")
+        rev = s_.get("targetRevision")
+        if s_.get("chart") and not re.fullmatch(r"\d+\.\d+\.\d+", str(rev)):
+            errs.append(f"{where}: chart {s_.get('chart')!r} must pin an exact version (got {rev!r})")
+
+
+def check_platform(root, errs):
+    """The platform AppProject, the root Application, namespaces, exemptions and the dormant examples (ADR 0018)."""
+    pf = root / "gitops/bootstrap/platform-project.yaml"
+    rf = root / "gitops/bootstrap/platform-root.yaml"
+    if not pf.is_file() or not rf.is_file():
+        errs.append("gitops/bootstrap: platform-project.yaml and platform-root.yaml are required (the app-of-apps bootstrap)")
+        return
+    tenant_ns = set()
+    for f in (root / "gitops/platform/tenants").glob("*.yaml"):
+        tenant_ns |= {get(d, "metadata", "name") for d in docs(f) if d.get("kind") == "Namespace"}
+    proj = next((d for d in docs(pf) if d.get("kind") == "AppProject" and get(d, "metadata", "name") == "platform"), None)
+    if proj is None:
+        errs.append(f"{rel(root, pf)}: no AppProject named platform")
+    else:
+        spec, where = proj.get("spec") or {}, rel(root, pf)
+        repos = spec.get("sourceRepos")
+        if not isinstance(repos, list) or not repos or any(r not in platform_repos() for r in repos):
+            errs.append(f"{where}: sourceRepos must be the platform repository (and allowed chart repositories) only (got {repos!r})")
+        for dd in spec.get("destinations") or []:
+            if dd.get("server") != IN_CLUSTER:
+                errs.append(f"{where}: destination server must be the in-cluster server (got {dd.get('server')!r})")
+            ns = str(dd.get("namespace", ""))
+            if "*" in ns or "*" in str(dd.get("name", "")) or ns not in PLATFORM_DEST_NS | tenant_ns:
+                errs.append(f"{where}: destination namespace {ns!r} is not an explicit platform or tenant namespace")
+        if not spec.get("destinations"):
+            errs.append(f"{where}: destinations must list explicit namespaces")
+    root_app = next((d for d in docs(rf) if d.get("kind") == "Application"), None)
+    if root_app is None:
+        errs.append(f"{rel(root, rf)}: no Application")
+    else:
+        where, spec = rel(root, rf), root_app.get("spec") or {}
+        if get(spec, "source", "path") != "gitops/platform":
+            errs.append(f"{where}: the root Application must sync gitops/platform (got {get(spec, 'source', 'path')!r})")
+        if get(spec, "syncPolicy", "automated") is None:
+            errs.append(f"{where}: the root Application must have automated sync (the gap it closes is applying by hand)")
+        if get(root_app, "metadata", "finalizers"):
+            errs.append(f"{where}: no finalizer on the root Application (deleting it would delete the platform layer)")
+    # namespaces: a platform namespace is never a tenant, a tenant is never exempt from the policies
+    for base in ("gitops", "local/kind"):
+        for f in sorted((root / base).rglob("*.yaml")) if (root / base).is_dir() else []:
+            if "schemas" in f.parts or f.name in ("values.yaml", "Chart.yaml") or "templates" in f.parts and "service" in f.parts:
+                continue
+            try:
+                ds = docs(f)
+            except ValueError:
+                continue
+            for d in ds:
+                if d.get("kind") == "Namespace" and get(d, "metadata", "name") in PLATFORM_NAMESPACES \
+                        and str(get(d, "metadata", "labels", TENANT_LABEL, default="")).lower() == "true":
+                    errs.append(f"{rel(root, f)}: platform namespace {get(d, 'metadata', 'name')!r} must not carry {TENANT_LABEL}=true")
+    lists = {}
+    for f in sorted((root / "gitops/platform/kyverno/policies").glob("*.yaml")):
+        for d in docs(f):
+            exprs = [c.get("expression", "") for c in get(d, "spec", "matchConditions", default=[]) or []]
+            ex = next((set(re.findall(r"'([^']+)'", e)) for e in exprs if " in [" in e), None)
+            if ex is None:
+                errs.append(f"{rel(root, f)}: no platform-namespace exemption condition (`namespace in [...]`)")
+                continue
+            lists[rel(root, f)] = ex
+    for name, ex in lists.items():
+        if ex != EXEMPT_REQUIRED:
+            errs.append(f"{name}: exempt namespaces {sorted(ex)} differ from the platform list {sorted(EXEMPT_REQUIRED)} (a tenant must never be exempt)")
+    # every chart a platform Application installs has its version and sha256 recorded in gitops/versions.env, and they agree
+    venv = root / "gitops/versions.env"
+    pins = dict(re.findall(r"^([A-Z0-9_]+)=(\S+)", venv.read_text(), re.M)) if venv.is_file() else {}
+    for f in sorted((root / "gitops/platform").rglob("*.yaml")):
+        for d in docs(f):
+            src = get(d, "spec", "source", default={}) or {}
+            if d.get("kind") == "Application" and src.get("chart"):
+                key = re.sub(r"[^A-Z0-9]", "_", src["chart"].upper())
+                if pins.get(f"{key}_CHART_VERSION") != str(src.get("targetRevision")):
+                    errs.append(f"{rel(root, f)}: chart {src['chart']} version {src.get('targetRevision')!r} differs from {key}_CHART_VERSION in gitops/versions.env ({pins.get(key + '_CHART_VERSION')!r})")
+                if not re.fullmatch(r"[0-9a-f]{64}", pins.get(f"{key}_CHART_SHA256", "")):
+                    errs.append(f"gitops/versions.env: {key}_CHART_SHA256 must be a sha256 digest of the chart archive")
+    # dormant examples must not be applied by any kustomization
+    for base in ("gitops", "local"):
+        for k in sorted((root / base).rglob("kustomization.yaml")) if (root / base).is_dir() else []:
+            for d in docs(k):
+                for r in d.get("resources") or []:
+                    if str(r).endswith(".example.yaml"):
+                        errs.append(f"{rel(root, k)}: lists {r}, a dormant example; examples must never be applied")
 
 
 def check_app_spec(root, where, spec, projects, errs, literal=False, project=None, namespace=None):
@@ -294,6 +417,13 @@ def check_env(root, projects, errs):
             errs.append(str(e)); continue
         check_rendered(where, ns, objs, projects[ns][1], regs, errs)
         rendered_all.append((where, ns, objs))
+        kv = root / "local/kind/values" / ns / f"{app}.yaml"   # the kind demo's second values file (ADR 0018): same rules, plus its local image prefix
+        if kv.is_file():
+            try:
+                kobjs = render(root, ns, app, [vf, kv])
+            except ValueError as e:
+                errs.append(str(e)); continue
+            check_rendered(rel(root, kv), ns, kobjs, projects[ns][1], regs + ["kind.local/"], errs)
     return count, rendered_all
 
 
@@ -325,7 +455,7 @@ def check_owners(root, projects, errs):
     if not co.is_file():
         errs.append(".github/CODEOWNERS is missing"); return
     rules = cts.parse_codeowners(co.read_text())
-    for p in ("gitops/platform/kustomization.yaml", "gitops/platform/projects/payments.yaml", "gitops/templates/service/Chart.yaml", "gitops/versions.env", "gitops/schemas/SHA256SUMS"):
+    for p in ("gitops/platform/kustomization.yaml", "gitops/platform/projects/payments.yaml", "gitops/bootstrap/platform-root.yaml", "gitops/bootstrap/platform-project.yaml", "gitops/templates/service/Chart.yaml", "gitops/versions.env", "gitops/schemas/SHA256SUMS"):
         o = owners_for(rules, p)
         if not (any(cts._is(h, "platform-team") for h in o) and any(cts._is(h, "security-team") for h in o)):
             errs.append(f"CODEOWNERS: {p} must be owned by the platform and security teams (got {o or 'nobody'})")
@@ -514,6 +644,7 @@ def problems(root):
     errs = []
     try:
         projects = check_projects(root, errs)
+        check_platform(root, errs)
         found = check_apps(root, projects, errs)
         count, rendered_all = check_env(root, projects, errs)
         check_owners(root, projects, errs)

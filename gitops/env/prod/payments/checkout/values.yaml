@@ -1,0 +1,15 @@
+# DORMANT EXAMPLE (ADR 0018): the shape of a production environment folder. Nothing syncs it: the only ApplicationSet in the platform
+# kustomization watches gitops/env/non-prod/ (applicationsets/prod.example.yaml is not listed in any kustomization).
+# Differences from non-prod: a prod account's registry, an immutable release tag chosen by promotion, and two or more replicas.
+team: payments
+service: checkout
+environment: prod
+image:
+  repository: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout
+  tag: "1.0.0"
+replicaCount: 3
+autoscaling:
+  minReplicas: 3
+  maxReplicas: 10
+pdb:
+  minAvailable: 2

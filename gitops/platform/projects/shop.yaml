@@ -24,6 +24,7 @@ spec:
     - {group: policy, kind: PodDisruptionBudget}
     - {group: networking.k8s.io, kind: NetworkPolicy}
     - {group: external-secrets.io, kind: ExternalSecret}
+    - {group: monitoring.coreos.com, kind: ServiceMonitor}   # the chart's optional metrics.serviceMonitor (ADR 0019)
   orphanedResources:
     warn: true
   roles:

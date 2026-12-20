@@ -1,0 +1,11 @@
+# The platform's observability namespace (ADR 0019). Not a tenant: no team deploys here, it has no AppProject, and the baseline Kyverno policies
+# exempt it explicitly (their exempt list; scripts/check_gitops.py keeps the seven lists identical). Pod Security stays on `baseline`
+# (node-exporter, which needs hostPath, is off in this layer); Grafana's admin Secret is NOT in Git (bootstrap creates it).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    platform.ztask.com/role: observability
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted

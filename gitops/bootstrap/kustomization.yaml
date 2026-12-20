@@ -1,0 +1,7 @@
+# `kubectl apply -k gitops/bootstrap` (once per cluster): the platform project and the root Application. gitops/platform/kustomization.yaml
+# lists this directory too, so after the first sync Git manages both objects.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - platform-project.yaml
+  - platform-root.yaml

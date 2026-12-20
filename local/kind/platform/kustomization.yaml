@@ -1,0 +1,58 @@
+# kind-only overlay on gitops/platform (ADR 0018). The committed layer is untouched; this file is the whole list of differences:
+#   1. repository URL: the in-cluster git server instead of GitHub (ApplicationSet, both team AppProjects)
+#   2. ApplicationSet: a second, optional values file per app (local/kind/values/<team>/<service>.yaml) for the local image name
+#   3. registry allow-list: the local image prefix is ADDED; the ECR rule stays (the real policy file is not edited)
+#   4. secret store: a `fake` provider holding the values the examples read, because there is no AWS
+# Argo CD (the `platform` Application) renders this directory; at first bootstrap `kubectl apply -k` does the same.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../gitops/platform
+patches:
+  - target: {group: argoproj.io, kind: ApplicationSet, name: non-prod}
+    patch: |-
+      - {op: replace, path: /spec/generators/0/git/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/template/spec/sources/0/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/template/spec/sources/1/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - op: add
+        path: /spec/template/spec/sources/0/helm/valueFiles/-
+        value: "$values/local/kind/values/{{ index .path.segments 3 }}/{{ index .path.segments 4 }}.yaml"
+      - {op: add, path: /spec/template/spec/sources/0/helm/ignoreMissingValueFiles, value: true}
+  - target: {group: argoproj.io, kind: AppProject, name: payments}
+    patch: |-
+      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+  - target: {group: argoproj.io, kind: AppProject, name: shop}
+    patch: |-
+      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+  - target: {group: argoproj.io, kind: AppProject, name: platform}
+    patch: |-
+      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+  - target: {group: argoproj.io, kind: Application, name: platform}
+    patch: |-
+      - {op: replace, path: /spec/source/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/source/path, value: local/kind/platform}
+  # `gitserver` and kind's `local-path-storage` (its volume-helper pod uses hostPath and runs as root) exist only on kind: exempt them from the baseline policies exactly like the other platform namespaces.
+  - target: {group: policies.kyverno.io, kind: ValidatingPolicy}
+    patch: |-
+      - op: replace
+        path: /spec/matchConditions/0/expression
+        value: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets', 'monitoring', 'gitserver', 'local-path-storage'])"
+  - target: {group: policies.kyverno.io, kind: ValidatingPolicy, name: restrict-image-registries}
+    patch: |-
+      - op: replace
+        path: /spec/validations/0/expression
+        value: "variables.containers.all(c, c.image.startsWith('000000000000.dkr.ecr.eu-central-1.amazonaws.com/') || c.image.startsWith('kind.local/'))"
+      - op: replace
+        path: /spec/validations/0/message
+        value: "Images must come from 000000000000.dkr.ecr.eu-central-1.amazonaws.com/ (an allowed registry); kind demo overlay also allows kind.local/."
+  - target: {group: external-secrets.io, kind: ClusterSecretStore, name: aws-parameter-store}
+    patch: |-
+      - op: replace
+        path: /spec/provider
+        value:
+          fake:
+            data:
+              - {key: /payments/checkout/sandbox/jobs/queue_url, value: "https://sqs.example.invalid/jobs"}
+              - {key: /payments/checkout/sandbox/uploads/bucket_name, value: "payments-uploads"}
+              - {key: /shop/storefront/sandbox/orders/queue_url, value: "https://sqs.example.invalid/orders"}
+              - {key: /shop/storefront/sandbox/media/bucket_name, value: "shop-media"}

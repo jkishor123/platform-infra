@@ -46,6 +46,14 @@ networkPolicy:
   # Egress is DNS and HTTPS only. Anything else (a database port, another service) is added here deliberately.
   extraEgress: []
 
+# Metrics (ADR 0019). The service exposes Prometheus text on `path` of its container port. With serviceMonitor.enabled the chart renders a
+# ServiceMonitor and the NetworkPolicy lets the `monitoring` namespace's Prometheus scrape the pods (nothing else from that namespace).
+metrics:
+  path: /metrics
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+
 serviceAccount:
   create: true # name = .Values.service; the Pod Identity association (Terraform, iam/service-role) is keyed on namespace + this name
 

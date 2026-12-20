@@ -7,8 +7,15 @@ image:
   tag: "2.4.1"
 env:
   LOG_LEVEL: info
+  CHECKOUT_URL: http://checkout.payments.svc.cluster.local
 externalSecret:
   enabled: true
   data:
     - {secretKey: ORDERS_QUEUE_URL, resource: orders, attribute: queue_url}
     - {secretKey: MEDIA_BUCKET, resource: media, attribute: bucket_name}
+networkPolicy:
+  extraEgress:   # the storefront calls checkout in the payments namespace
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: payments}}
+      ports:
+        - {protocol: TCP, port: 8080}

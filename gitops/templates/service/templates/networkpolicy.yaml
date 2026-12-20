@@ -20,6 +20,15 @@ spec:
         {{- end }}
       ports:
         - {protocol: TCP, port: {{ .Values.containerPort }}}
+    {{- if .Values.metrics.serviceMonitor.enabled }}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports:
+        - {protocol: TCP, port: {{ .Values.containerPort }}}
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:

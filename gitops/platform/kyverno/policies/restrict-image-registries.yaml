@@ -17,7 +17,7 @@ spec:
   # so a namespace nobody planned for is still protected.
   matchConditions:
     - name: not-a-platform-namespace
-      expression: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets'])"
+      expression: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets', 'monitoring'])"
   autogen:
     podControllers:
       controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]

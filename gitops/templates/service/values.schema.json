@@ -15,6 +15,16 @@
         "pullPolicy": {"type": "string", "enum": ["IfNotPresent", "Always"]}
       }
     },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "pattern": "^/[A-Za-z0-9/_.-]*$"},
+        "serviceMonitor": {
+          "type": "object",
+          "properties": {"enabled": {"type": "boolean"}, "interval": {"type": "string", "pattern": "^[0-9]+(s|m)$"}}
+        }
+      }
+    },
     "probes": {"type": "object", "properties": {"path": {"type": "string", "pattern": "^/[A-Za-z0-9/_.-]*$"}}},
     "replicaCount": {"type": "integer", "minimum": 1, "maximum": 50},
     "containerPort": {"type": "integer", "minimum": 1024, "maximum": 65535},

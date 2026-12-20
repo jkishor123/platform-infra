@@ -1,0 +1,24 @@
+# The platform's own AppProject (ADR 0018). It is the ONLY project that may create cluster-scoped kinds (namespaces, policies,
+# CRD-backed cluster objects, other AppProjects and Applications), so it is limited to this repository, to the in-cluster server, and to a
+# short list of namespaces. Teams can neither use it nor name a project `platform` (scripts/check_gitops.py). Changes need CODEOWNERS
+# platform + security. Do not add a team namespace or a wildcard here without an ADR.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform-owned applications (the platform layer itself, observability). Not for teams.
+  sourceRepos:
+    - https://github.com/jkishor123/platform-infra.git
+    - https://prometheus-community.github.io/helm-charts   # pinned chart versions: gitops/versions.env
+    - https://grafana.github.io/helm-charts
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: argocd}
+    - {server: https://kubernetes.default.svc, namespace: monitoring}
+    - {server: https://kubernetes.default.svc, namespace: payments}
+    - {server: https://kubernetes.default.svc, namespace: shop}
+  clusterResourceWhitelist:
+    - {group: "*", kind: "*"}
+  orphanedResources:
+    warn: true

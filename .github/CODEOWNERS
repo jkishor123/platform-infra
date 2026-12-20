@@ -42,3 +42,4 @@
 /gitops/                              @your-org/platform-team @your-org/security-team
 /gitops/env/non-prod/payments/        @your-org/payments-team
 /gitops/env/non-prod/shop/            @your-org/shop-team
+/gitops/env/prod/payments/            @your-org/payments-team   # dormant example (ADR 0018); a real prod folder also needs protected-branch rules

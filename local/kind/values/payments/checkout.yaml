@@ -1,0 +1,7 @@
+# kind-only values layered on gitops/env/non-prod/payments/checkout/values.yaml (the tag stays in the committed file).
+image:
+  repository: kind.local/payments/checkout
+replicaCount: 1
+autoscaling: {enabled: false}   # no metrics-server on kind
+metrics:
+  serviceMonitor: {enabled: true, interval: 15s}   # the kind cluster runs the Prometheus Operator

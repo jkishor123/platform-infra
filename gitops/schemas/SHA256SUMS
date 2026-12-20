@@ -3,6 +3,7 @@
 5b3f7b75f59e5821d06cedc6b0667b3f5a0d5efd2c9b6cb606cd4da40755a121  ./crds/argoproj.io/appproject_v1alpha1.json
 4663eec2ce289250a318f298c31cce79d6e299f9fea97f25c5513f7681a2dfdb  ./crds/external-secrets.io/clustersecretstore_v1.json
 7634aa711997c50e952970bc149fad4b2ac9e1fbc90047bc43e28e8c2682d570  ./crds/external-secrets.io/externalsecret_v1.json
+78062f4c2364bf6056a8df40cfb7039936f836014aff2078c0c598dfce69c51e  ./crds/monitoring.coreos.com/servicemonitor_v1.json
 4c8275acb9fa98a04e75ad0a9c4b84b5782e3f6db23e9f728c4272734c786773  ./crds/policies.kyverno.io/validatingpolicy_v1.json
 fed751af12c2873a7db2b4cd1294c2959497fda8520f1fc8e5d21adf967ad72e  ./k8s/v1.37.0-standalone-strict/configmap-v1.json
 0b64451c0b8c36ea06dfebf952718810ae24a07779fb0ed2a6b03f1cc8735a54  ./k8s/v1.37.0-standalone-strict/deployment-apps-v1.json

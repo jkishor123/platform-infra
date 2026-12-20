@@ -1,0 +1,19 @@
+# Ingress to the monitoring namespace: only its own pods (Alloy to Loki, Grafana to Prometheus and Loki, Prometheus to kube-state-metrics).
+# Prometheus reaches team pods through the allow rule the golden-path chart renders in each team namespace (monitoring namespace + prometheus pod).
+# Egress is left open on purpose (Prometheus must scrape the kubelet and team pods, Alloy must reach the API server); a real cluster would pin it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: monitoring}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-same-namespace, namespace: monitoring}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}

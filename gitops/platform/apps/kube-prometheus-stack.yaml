@@ -1,0 +1,63 @@
+# Prometheus Operator + Prometheus + Grafana + kube-state-metrics (ADR 0019). Sized for a small cluster: one replica, no Alertmanager,
+# short retention, no control-plane scrape targets (they are not reachable on kind and on EKS they are AWS-managed), no node-exporter
+# (hostPath). Production would add persistence, Alertmanager and an SSO login; see docs/TESTING.md for what is not proven.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 96.9.1
+    helm:
+      releaseName: kps
+      valuesObject:
+        fullnameOverride: kps
+        defaultRules: {create: false}
+        alertmanager: {enabled: false}
+        nodeExporter: {enabled: false}
+        coreDns: {enabled: false}
+        kubeApiServer: {enabled: false}
+        kubeControllerManager: {enabled: false}
+        kubeScheduler: {enabled: false}
+        kubeEtcd: {enabled: false}
+        kubeProxy: {enabled: false}
+        kubeStateMetrics: {enabled: true}
+        prometheus-node-exporter: {enabled: false}
+        kube-state-metrics:
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 100m, memory: 128Mi}}
+        prometheusOperator:
+          admissionWebhooks: {enabled: false}
+          tls: {enabled: false}
+          resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {cpu: 200m, memory: 192Mi}}
+        prometheus:
+          prometheusSpec:
+            replicas: 1
+            retention: 6h
+            # Pick up every ServiceMonitor (the golden-path chart renders one per service); label-free selection is deliberate and
+            # safe here because only the platform project and the team project's whitelist can create ServiceMonitors.
+            serviceMonitorSelectorNilUsesHelmValues: false
+            podMonitorSelectorNilUsesHelmValues: false
+            resources: {requests: {cpu: 100m, memory: 400Mi}, limits: {cpu: 1000m, memory: 1Gi}}
+        grafana:
+          fullnameOverride: grafana
+          defaultDashboardsEnabled: false
+          admin:
+            existingSecret: grafana-admin   # created by the bootstrap, never in Git (key names below)
+            userKey: admin-user
+            passwordKey: admin-password
+          sidecar:
+            dashboards: {enabled: true, label: grafana_dashboard, labelValue: "1", searchNamespace: monitoring}
+            datasources: {enabled: true, label: grafana_datasource, labelValue: "1", searchNamespace: monitoring, alertmanager: {enabled: false}}   # Alertmanager is off
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 384Mi}}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions:
+      - ServerSideApply=true   # the Prometheus Operator CRDs are larger than the client-side apply annotation allows
+      - CreateNamespace=false

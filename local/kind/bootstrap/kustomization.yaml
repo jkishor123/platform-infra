@@ -1,0 +1,13 @@
+# kind version of gitops/bootstrap: the same two objects, pointed at the in-cluster git server and at the overlay path.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../gitops/bootstrap
+patches:
+  - target: {group: argoproj.io, kind: Application, name: platform}
+    patch: |-
+      - {op: replace, path: /spec/source/repoURL, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}
+      - {op: replace, path: /spec/source/path, value: local/kind/platform}
+  - target: {group: argoproj.io, kind: AppProject, name: platform}
+    patch: |-
+      - {op: replace, path: /spec/sourceRepos/0, value: "git://gitserver.gitserver.svc.cluster.local:9418/repo.git"}

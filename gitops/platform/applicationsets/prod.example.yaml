@@ -1,0 +1,41 @@
+# DORMANT EXAMPLE (ADR 0018): what the production ApplicationSet would look like. It is NOT listed in gitops/platform/kustomization.yaml, so
+# it is never applied, and scripts/check_gitops.py fails if any kustomization lists a *.example.yaml file.
+# Differences from non-prod.yaml: it watches gitops/env/prod/, targets a separate production cluster by name, tracks a release branch
+# that only a protected promotion changes (not main), and has NO automated sync: a human with the team's `deployer` role syncs.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: prod
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/jkishor123/platform-infra.git
+        revision: release
+        directories:
+          - path: gitops/env/prod/*/*
+  template:
+    metadata:
+      name: 'prod-{{ index .path.segments 3 }}-{{ index .path.segments 4 }}'
+      labels:
+        team: '{{ index .path.segments 3 }}'
+    spec:
+      project: '{{ index .path.segments 3 }}'
+      sources:
+        - repoURL: https://github.com/jkishor123/platform-infra.git
+          targetRevision: release
+          path: gitops/templates/service
+          helm:
+            valueFiles:
+              - $values/{{ .path.path }}/values.yaml
+        - repoURL: https://github.com/jkishor123/platform-infra.git
+          targetRevision: release
+          ref: values
+      destination:
+        name: prod-eks   # a cluster registered by the platform team; the team AppProject would also need this destination
+        namespace: '{{ index .path.segments 3 }}'
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=false

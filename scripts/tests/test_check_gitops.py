@@ -12,7 +12,7 @@ spec = importlib.util.spec_from_file_location("check_gitops", REPO / "scripts" /
 cg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cg)
 
-COPY = ["gitops", ".github/CODEOWNERS", "live/non-prod/sandbox", "modules/storage/s3-bucket", "modules/messaging/sqs-queue",
+COPY = ["gitops", "local/kind", ".github/CODEOWNERS", "live/non-prod/sandbox", "modules/storage/s3-bucket", "modules/messaging/sqs-queue",
         "modules/database/rds-postgres", "modules/iam/service-role"]
 SKIP = shutil.ignore_patterns(".terraform", ".terraform.lock.hcl", "tests", "*.md", "CHANGELOG.md")
 PAY = "gitops/env/non-prod/payments/checkout/values.yaml"
@@ -57,7 +57,7 @@ class Base(unittest.TestCase):
 class Baseline(Base):
     def test_repository_copy_is_clean_and_sees_both_apps(self):
         e, n = cg.problems(self.root)
-        self.assertEqual((e, n), ([], 2))
+        self.assertEqual((e, n), ([], 3))  # payments/checkout, shop/storefront and the dormant prod example
 
 
 class Projects(Base):
@@ -162,11 +162,11 @@ class Apps(Base):
         app = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: x, namespace: argocd}\nspec:\n  project: %s\n"
                "  source: {repoURL: https://github.com/jkishor123/platform-infra.git, path: p, targetRevision: main}\n"
                "  destination: {server: https://kubernetes.default.svc, namespace: %s}\n")
-        (self.root / "gitops/platform/extra.yaml").write_text(app % ("payments", "payments"))
+        (self.root / "gitops/extra.yaml").write_text(app % ("payments", "payments"))
         self.assertClean()  # control: a well-formed Application passes
-        (self.root / "gitops/platform/extra.yaml").write_text(app % ("default", "payments"))
+        (self.root / "gitops/extra.yaml").write_text(app % ("default", "payments"))
         self.assertFails("must be an existing team AppProject")
-        (self.root / "gitops/platform/extra.yaml").write_text(app % ("payments", "shop"))
+        (self.root / "gitops/extra.yaml").write_text(app % ("payments", "shop"))
         self.assertFails("must equal the project")
 
 
@@ -325,6 +325,124 @@ class Contract(Base):
     def test_other_published_attributes_are_accepted(self):
         self.edit(PAY, "attribute: bucket_name", "attribute: bucket_arn")
         self.assertClean()
+
+
+BOOT = "gitops/bootstrap/platform-project.yaml"
+ROOTAPP = "gitops/bootstrap/platform-root.yaml"
+POLICY = "gitops/platform/kyverno/policies/require-team-label.yaml"
+KUST = "gitops/platform/kustomization.yaml"
+
+
+class Platform(Base):
+    """ADR 0018: the platform project, the root Application, platform namespaces, exemptions, dormant examples."""
+
+    def test_platform_project_foreign_repo(self):
+        self.edit(BOOT, "- https://github.com/jkishor123/platform-infra.git", "- https://example.com/evil.git")
+        self.assertFails("sourceRepos must be the platform repository")
+
+    def test_platform_project_wildcard_namespace_and_server(self):
+        self.edit(BOOT, "namespace: monitoring", "namespace: '*'")
+        self.assertFails("not an explicit platform or tenant namespace")
+        self.edit(BOOT, "namespace: '*'", "namespace: monitoring")
+        self.edit(BOOT, "{server: https://kubernetes.default.svc, namespace: shop}", "{server: '*', namespace: shop}")
+        self.assertFails("destination server must be the in-cluster server")
+
+    def test_platform_project_unlisted_namespace(self):
+        self.edit(BOOT, "namespace: monitoring", "namespace: kube-system")
+        self.assertFails("not an explicit platform or tenant namespace")
+
+    def test_a_team_cannot_name_a_project_platform(self):
+        t = (self.root / "gitops/platform/projects/shop.yaml").read_text().replace("name: shop", "name: platform", 1)
+        (self.root / "gitops/platform/projects/platform.yaml").write_text(t)
+        self.assertFails("`platform` is reserved")
+
+    def test_bootstrap_missing(self):
+        (self.root / ROOTAPP).unlink()
+        self.assertFails("platform-project.yaml and platform-root.yaml are required")
+
+    def test_root_app_must_be_automated_and_without_finalizer(self):
+        self.edit(ROOTAPP, "    automated:\n      prune: true\n      selfHeal: true\n", "    syncOptions: []\n")
+        self.edit(ROOTAPP, "    syncOptions:\n      - CreateNamespace=false\n      - PruneLast=true\n", "")
+        self.assertFails("must have automated sync")
+        self.edit(ROOTAPP, "  namespace: argocd\nspec:", "  namespace: argocd\n  finalizers: [resources-finalizer.argocd.argoproj.io]\nspec:")
+        self.assertFails("no finalizer on the root Application")
+
+    def test_root_app_wrong_path(self):
+        self.edit(ROOTAPP, "path: gitops/platform", "path: gitops")
+        self.assertFails("must sync gitops/platform")
+
+    def test_platform_app_in_a_team_project_or_foreign_repo(self):
+        self.edit(ROOTAPP, "project: platform", "project: payments")
+        self.assertFails("must use the `platform` project")
+        self.edit(ROOTAPP, "project: payments", "project: platform")
+        self.edit(ROOTAPP, "repoURL: https://github.com/jkishor123/platform-infra.git", "repoURL: https://example.com/evil.git")
+        self.assertFails("is not the platform repository or an allowed chart repository")
+
+    def test_platform_app_chart_from_an_unlisted_repository(self):
+        self.edit("gitops/platform/apps/loki.yaml", "repoURL: https://grafana.github.io/helm-charts", "repoURL: https://charts.example.com")
+        self.assertFails("is not the platform repository or an allowed chart repository")
+
+    def test_platform_project_with_an_unlisted_chart_repository(self):
+        self.edit(BOOT, "    - https://grafana.github.io/helm-charts", "    - https://charts.example.com")
+        self.assertFails("sourceRepos must be the platform repository")
+
+    def test_chart_version_differs_from_versions_env(self):
+        self.edit("gitops/platform/apps/loki.yaml", "targetRevision: 7.7.0", "targetRevision: 7.7.1")
+        self.assertFails("differs from LOKI_CHART_VERSION")
+
+    def test_chart_without_sha256(self):
+        self.edit("gitops/versions.env", "LOKI_CHART_SHA256=174c803546f65879a5b4dac60d2780621fd69bc790c1e66de936046e43ccbc43", "LOKI_CHART_SHA256=abc")
+        self.assertFails("LOKI_CHART_SHA256 must be a sha256")
+
+    def test_chart_range_is_refused(self):
+        self.edit("gitops/platform/apps/alloy.yaml", "targetRevision: 1.17.0", "targetRevision: '1.*'")
+        self.assertFails("must pin an exact version")
+
+    def test_kind_values_render_a_kind_the_project_does_not_whitelist(self):
+        self.edit("gitops/platform/projects/payments.yaml", "    - {group: monitoring.coreos.com, kind: ServiceMonitor}", "    - {group: autoscaling, kind: HorizontalPodAutoscaler}")
+        self.assertFails("monitoring.coreos.com/ServiceMonitor, which the AppProject 'payments' does not whitelist")
+
+    def test_kind_values_with_a_foreign_registry(self):
+        self.edit("local/kind/values/payments/checkout.yaml", "kind.local/payments/checkout", "docker.io/evil/checkout")
+        self.assertFails("is not from an allowed registry")
+
+    def test_platform_namespace_labelled_as_tenant(self):
+        (self.root / "gitops/platform/ns.yaml").write_text(
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: monitoring\n  labels: {platform.ztask.com/tenant: 'true'}\n")
+        self.assertFails("platform namespace 'monitoring' must not carry")
+
+    def test_kind_overlay_namespace_is_checked_too(self):
+        (self.root / "local/kind/ns.yaml").write_text(
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: gitserver\n  labels: {platform.ztask.com/tenant: 'true'}\n")
+        self.assertFails("platform namespace 'gitserver' must not carry")
+
+    def test_policy_exemption_list_drifts(self):
+        self.edit(POLICY, ", 'monitoring']", "]")
+        self.assertFails("differ from the platform list")
+
+    def test_a_tenant_namespace_is_exempted(self):
+        self.edit(POLICY, ", 'monitoring']", ", 'monitoring', 'payments']")
+        self.assertFails("a tenant must never be exempt")
+
+    def test_policy_without_exemption_condition(self):
+        self.edit(POLICY, "!(object.metadata.namespace in [", "!(object.metadata.namespace == 'x' || false) || (")
+        self.assertFails("no platform-namespace exemption condition")
+
+    def test_dormant_example_listed_in_a_kustomization(self):
+        self.edit(KUST, "  - applicationsets/non-prod.yaml\n", "  - applicationsets/non-prod.yaml\n  - applicationsets/prod.example.yaml\n")
+        self.assertFails("a dormant example; examples must never be applied")
+
+    def test_dormant_example_listed_in_the_kind_overlay(self):
+        self.edit("local/kind/platform/kustomization.yaml", "resources:\n", "resources:\n  - ../../../gitops/platform/applicationsets/prod.example.yaml\n")
+        self.assertFails("a dormant example")
+
+    def test_prod_folder_needs_a_team_codeowner(self):
+        self.edit(".github/CODEOWNERS", "/gitops/env/prod/payments/            @your-org/payments-team", "# removed")
+        self.assertFails("gitops/env/prod/payments/ needs an entry owned by the team alone")
+
+    def test_prod_example_is_checked_like_any_environment(self):
+        self.edit("gitops/env/prod/payments/checkout/values.yaml", 'tag: "1.0.0"', 'tag: "latest"')
+        self.assertFails("never 'latest'")
 
 
 if __name__ == "__main__":

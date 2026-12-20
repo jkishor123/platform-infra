@@ -1,0 +1,25 @@
+# The app-of-apps root (ADR 0018): the ONE object a platform engineer applies by hand, once per cluster, after installing Argo CD,
+# Kyverno and External Secrets. From then on Argo CD applies gitops/platform from Git (prune + self-heal), so a change to a policy,
+# an AppProject or the ApplicationSet is a reviewed pull request, not a `kubectl apply`.
+# Deliberately no resources-finalizer: deleting this Application must not delete the platform layer with it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/jkishor123/platform-infra.git
+    targetRevision: main
+    path: gitops/platform
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - PruneLast=true
