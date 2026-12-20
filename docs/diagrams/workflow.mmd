@@ -10,7 +10,7 @@ flowchart LR
   aws -->|4. module publishes DB / queue details| sm[SSM parameters<br/>path convention]
   sm --> eso[External Secrets Operator]
   dev -->|5. app PR| apprepo[(App repo)] --> ci[Build, test, scan,<br/>push image]
-  ci -->|opens PR: image tag bump| envrepo[(gitops/env tree<br/>environments folder)]
+  ci -->|opens PR: image tag bump| envrepo[(team deploy repo<br/>payments-deploy: service/values.yaml)]
   envrepo -->|6. Argo CD pulls| argo[Argo CD<br/>AppProject per team]
   argo --> eks[EKS clusters<br/>namespace per team]
   eso --> eks

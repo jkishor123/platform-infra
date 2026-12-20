@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Change the image tag in one environment values file, and nothing else (the release PR of the GitOps flow, ADR 0013).
+"""Change the image tag in one service values file of a team deploy repository, and nothing else (the release PR of the GitOps flow, ADR 0013, 0020).
 
-Usage: bump_image_tag.py <gitops/env/<cluster>/<namespace>/<app>/values.yaml> <tag>
+Usage: bump_image_tag.py <service>/values.yaml <tag>      (run from the root of the team repository)
 Rules: the path must be exactly a values.yaml of that layout (no `..`, no other file); the tag must be explicit (never `latest`,
 no `:`/`@`/spaces/newlines); the file must contain exactly one `tag:` line inside the top-level `image:` block. The edit is
 line-based so comments and formatting are untouched and the diff is one line. Exit 2 on any refusal.
@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-PATH_RE = re.compile(r"^gitops/env/[a-z0-9-]+/[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/values\.yaml$")
+PATH_RE = re.compile(r"^[a-z][a-z0-9-]*/values\.yaml$")
 TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
 
 
@@ -40,7 +40,7 @@ def main(argv):
     path, tag = argv[1], argv[2]
     try:
         if not PATH_RE.fullmatch(path):
-            raise ValueError(f"{path!r} is not gitops/env/<cluster>/<namespace>/<app>/values.yaml")
+            raise ValueError(f"{path!r} is not <service>/values.yaml")
         p = Path(path)
         if p.is_symlink() or not p.is_file():
             raise ValueError(f"{path} is not a regular file")

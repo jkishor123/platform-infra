@@ -68,7 +68,7 @@ enforces this in `make check` and CI (ADR 0014; it checks code, not plans). Team
 
 ## Application delivery (GitOps reference layer)
 
-`gitops/` holds what Part 2 of the case describes: one Argo CD AppProject per team (one namespace, one repository, no cluster-scoped kinds), an ApplicationSet that creates an Application per `gitops/env/<cluster>/<namespace>/<app>` folder, Kyverno baseline policies, the golden-path Helm chart, a workflow template that opens the image-tag pull request, and example apps for `payments` and `shop`. Rollback is a `git revert`. **No cluster exists and nothing has been deployed.** It is checked statically by `make gitops-check` (chart lint and render, `kubeconform` with vendored schemas, `kyverno test` with negative controls, `scripts/check_gitops.py`, which also checks that the secret paths the chart reads are paths a catalog module publishes) and, optionally, by `local/run-gitops.sh` on a throwaway `kind` cluster (never in CI; see `docs/TESTING.md` for its last result and what it does not prove). Details: [`gitops/README.md`](gitops/README.md) and [ADR 0013](docs/adr/0013-gitops-scope-and-tenancy.md).
+`gitops/` holds what Part 2 of the case describes: one Argo CD AppProject per team (one namespace, only its own deploy repository plus the platform chart, no cluster-scoped kinds), one platform-owned ApplicationSet per team that creates an Application per folder of the team's deploy repository (`<team>-deploy`, ADR 0020), Kyverno baseline policies, the golden-path Helm chart, a workflow template that opens the image-tag pull request, and example apps for `payments` and `shop`. Rollback is a `git revert`. **No cluster exists and nothing has been deployed.** It is checked statically by `make gitops-check` (chart lint and render, `kubeconform` with vendored schemas, `kyverno test` with negative controls, `scripts/check_gitops.py`, which also checks that the secret paths the chart reads are paths a catalog module publishes) and, optionally, on local `kind` clusters with an in-cluster Gitea (`local/run-demo.sh`, `local/run-access.sh`; never in CI; see `docs/TESTING.md` for the last results and what they do not prove). Details: [`gitops/README.md`](gitops/README.md) and [ADR 0013](docs/adr/0013-gitops-scope-and-tenancy.md).
 
 ## How changes flow (CI/CD)
 
@@ -96,7 +96,7 @@ make check-fast    # formatting, lint, script tests, workflow linters
 ./local/run-tags.sh       # Moto + scratch git repo: a team stack fetches a module by git tag (file://) and the release rules
 ./local/run-eks.sh        # Moto: EKS module, cluster and node group only (LocalStack has no EKS on our licence)
 make gitops-check         # helm, kubeconform, kyverno test, GitOps rules (part of make check; no cluster)
-./local/run-gitops.sh     # OPTIONAL, never in CI: throwaway kind cluster with Argo CD, Kyverno, External Secrets (about 10 minutes, pulls images)
+./local/run-access.sh     # OPTIONAL, never in CI: kind cluster zeal-access with Gitea, Argo CD, Kyverno: per-team repository access, deployment and Argo CD refusals (about 20 minutes, pulls images)
 ```
 `make docs` regenerates the input/output tables in every module README; `make docs-check` (part of the gate) fails when one is stale. Dependency updates (actions, CI tools, providers, the Moto image) are done by hand: there is no Dependabot, to keep the Actions tab to the real checks (see `docs/EXCEPTIONS.md`).
 

@@ -36,10 +36,8 @@
 /access-accounts.json @your-org/security-team @your-org/platform-team
 /modules/baseline/   @your-org/security-team @your-org/platform-team
 /live/shared/        @your-org/platform-team @your-org/security-team
-# GitOps layer (ADR 0013): the platform owns the Argo CD projects, policies, golden-path chart and pinned versions; a team owns only the
-# values files of its own namespace folder (the image tag is the usual change). Team lines come AFTER the /gitops/ line (last match wins);
-# scripts/check_gitops.py checks both.
+# GitOps layer (ADR 0013, 0020): the platform owns everything in gitops/ (Argo CD projects, the per-team ApplicationSets, policies, the golden-path chart,
+# pinned versions). A team owns NOTHING here: it deploys by writing to its OWN repository (<team>-deploy), whose access list and CODEOWNERS live on
+# GitHub, not in this file. scripts/check_gitops.py fails if any file under gitops/ is owned by anyone but platform + security.
 /gitops/                              @your-org/platform-team @your-org/security-team
-/gitops/env/non-prod/payments/        @your-org/payments-team
-/gitops/env/non-prod/shop/            @your-org/shop-team
-/gitops/env/prod/payments/            @your-org/payments-team   # dormant example (ADR 0018); a real prod folder also needs protected-branch rules
+/examples/team-repos/                 @your-org/platform-team @your-org/security-team

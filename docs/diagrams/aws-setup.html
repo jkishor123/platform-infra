@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS platform setup</title>
+<meta name="claude:search" content="Architecture overview of a multi-account AWS platform: management account, prod and non-prod organizational units, eight accounts, service control policies with rollout stage, Transit Gateway networking with one route table per environment, and how the platform is managed. Read-only reference page with four labelled diagrams and tables. Resembles a landing zone or control tower architecture sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Plan: a calm engineering reference sheet. Three environment hues (prod, non-prod, shared) carry meaning in every diagram;
+   status pills (staged, off, built) are separate semantic colours. Layout: one column, diagrams on top, tables below. */
+:root {
+  --bg: #f6f7f8;
+  --panel: #ffffff;
+  --ink: #16202a;
+  --muted: #5a6877;
+  --line: #cfd6dd;
+  --c-prod: #b4432f;
+  --c-nonprod: #1f6fb2;
+  --c-shared: #2f7d6b;
+  --warn: #9a6a00;
+  --ok: #1d7a46;
+  --off: #6b7683;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11171d; --panel: #18212a; --ink: #e6ebf0; --muted: #9aa8b6; --line: #2d3946;
+    --c-prod: #ee8a76; --c-nonprod: #6db3ee; --c-shared: #62c4aa; --warn: #e0b04a; --ok: #5fcb8b; --off: #8996a4;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11171d; --panel: #18212a; --ink: #e6ebf0; --muted: #9aa8b6; --line: #2d3946;
+  --c-prod: #ee8a76; --c-nonprod: #6db3ee; --c-shared: #62c4aa; --warn: #e0b04a; --ok: #5fcb8b; --off: #8996a4;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); line-height: 1.5; }
+main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; display: flex; flex-direction: column; gap: 28px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+h2 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+p { margin: 0; }
+.lede { color: var(--muted); max-width: 70ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.scroll { overflow-x: auto; }
+svg { display: block; width: 100%; min-width: 760px; height: auto; font-family: var(--font-body); color: var(--ink); }
+figcaption { font-size: 13px; color: var(--muted); max-width: 90ch; }
+.mono { font-family: var(--font-mono); }
+
+/* svg parts */
+.t { fill: currentColor; font-size: 12.5px; }
+.t-b { fill: currentColor; font-size: 13px; font-weight: 600; }
+.t-s { fill: var(--muted); font-size: 11px; }
+.t-m { fill: currentColor; font-size: 11px; font-family: var(--font-mono); }
+.box { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.ln-d { stroke: var(--muted); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+.ln-prod { stroke: var(--c-prod); stroke-width: 2; fill: none; }
+.ln-np { stroke: var(--c-nonprod); stroke-width: 2; fill: none; }
+.ln-x { stroke: var(--c-prod); stroke-width: 2; fill: none; stroke-dasharray: 4 4; }
+.zone-prod { fill: color-mix(in srgb, var(--c-prod) 9%, var(--panel)); stroke: var(--c-prod); stroke-width: 1.5; }
+.zone-np { fill: color-mix(in srgb, var(--c-nonprod) 9%, var(--panel)); stroke: var(--c-nonprod); stroke-width: 1.5; }
+.zone-sh { fill: color-mix(in srgb, var(--c-shared) 9%, var(--panel)); stroke: var(--c-shared); stroke-width: 1.5; }
+.acct-prod { fill: var(--panel); stroke: var(--c-prod); stroke-width: 1.2; }
+.acct-np { fill: var(--panel); stroke: var(--c-nonprod); stroke-width: 1.2; }
+.acct-sh { fill: var(--panel); stroke: var(--c-shared); stroke-width: 1.2; }
+.fill-prod { fill: var(--c-prod); }
+.fill-np { fill: var(--c-nonprod); }
+.fill-sh { fill: var(--c-shared); }
+.scp { fill: color-mix(in srgb, var(--warn) 14%, var(--panel)); stroke: var(--warn); stroke-width: 1; }
+.scp-off { fill: var(--panel); stroke: var(--off); stroke-width: 1; stroke-dasharray: 3 3; }
+
+/* tables and cards */
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 640px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 500; }
+td.n { white-space: nowrap; }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.canary { color: var(--warn); }
+.pill.off { color: var(--off); }
+.pill.on { color: var(--ok); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
+.card h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.card p, .card li { font-size: 13.5px; color: var(--muted); }
+.card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.note { border-left: 3px solid var(--warn); padding: 6px 12px; font-size: 13.5px; color: var(--muted); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
+.foot { font-size: 13px; color: var(--muted); }
+code { font-family: var(--font-mono); font-size: 12.5px; }
+@media (max-width: 480px) { main { padding: 20px 16px 48px; } h1 { font-size: 23px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>AWS platform setup</h1>
+    <p class="lede">How the organisation is split into accounts and OUs, which guardrails sit where, how the networks connect, and how it is all managed. Everything shown is code in this repository. Nothing has been applied to real AWS.</p>
+    <div class="legend" aria-label="Colour key">
+      <span><i class="sw" style="background:var(--c-prod)"></i>prod</span>
+      <span><i class="sw" style="background:var(--c-nonprod)"></i>non-prod</span>
+      <span><i class="sw" style="background:var(--c-shared)"></i>shared services</span>
+      <span><i class="sw" style="background:var(--warn)"></i>SCP, active at canary stage</span>
+      <span><i class="sw" style="background:var(--off);opacity:.6"></i>SCP written, stage off</span>
+    </div>
+  </header>
+
+  <section aria-labelledby="h-org">
+    <div>
+      <h2 id="h-org">1. Organisation: OUs and accounts</h2>
+      <p class="lede">Two OUs only. Eight accounts, each created by one Terraform module from <code>live/_org/accounts.auto.tfvars</code>.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+      <svg viewBox="0 0 980 560" role="img" aria-label="Management account above the organisation root. Below it the prod OU holds prod-core, the non-prod OU holds staging, test and sandbox, and four shared accounts sit at the root.">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+        </defs>
+
+        <!-- management -->
+        <rect class="box" x="330" y="14" width="320" height="58" rx="8"/>
+        <text class="t-b" x="490" y="38" text-anchor="middle">Management account</text>
+        <text class="t-s" x="490" y="57" text-anchor="middle">Organizations, SCPs, no workloads, SCPs never apply</text>
+
+        <!-- root -->
+        <path class="ln" d="M490 72 V104" marker-end="url(#ar)"/>
+        <rect class="box" x="40" y="108" width="900" height="74" rx="8"/>
+        <text class="t-b" x="58" y="130">Organisation root</text>
+        <rect class="scp" x="58" y="142" width="170" height="26" rx="5"/><text class="t-m" x="143" y="159" text-anchor="middle">guardrails-core</text>
+        <rect class="scp" x="238" y="142" width="170" height="26" rx="5"/><text class="t-m" x="323" y="159" text-anchor="middle">region-restriction</text>
+        <rect class="scp" x="418" y="142" width="150" height="26" rx="5"/><text class="t-m" x="493" y="159" text-anchor="middle">security-floor</text>
+        <text class="t-s" x="582" y="159">root-level SCPs hit every member account</text>
+
+        <!-- links to OUs -->
+        <path class="ln-prod" d="M160 182 V218" marker-end="url(#ar)"/>
+        <path class="ln-np" d="M470 182 V218" marker-end="url(#ar)"/>
+        <path class="ln" d="M800 182 V218" marker-end="url(#ar)"/>
+
+        <!-- prod OU -->
+        <rect class="zone-prod" x="40" y="222" width="240" height="318" rx="10"/>
+        <text class="t-b" x="58" y="246">OU: prod</text>
+        <rect class="scp-off" x="58" y="256" width="204" height="26" rx="5"/><text class="t-m" x="160" y="273" text-anchor="middle">prod-hardening</text>
+        <rect class="acct-prod" x="58" y="296" width="204" height="124" rx="8"/>
+        <text class="t-b" x="72" y="320">prod-core</text>
+        <text class="t-s" x="72" y="338">Production workloads, EKS</text>
+        <text class="t-m" x="72" y="356">VPC 10.0.0.0/16</text>
+        <rect class="fill-prod" x="72" y="368" width="64" height="20" rx="4"/><text x="104" y="382" text-anchor="middle" style="fill:#fff;font-size:11px;font-weight:600">PCI scope</text>
+        <rect class="scp-off" x="144" y="368" width="102" height="20" rx="4"/><text class="t-m" x="195" y="382" text-anchor="middle">pci-cde</text>
+        <text class="t-s" x="72" y="408">budget 3000 USD / month</text>
+        <text class="t-s" x="58" y="440">No standing human admin.</text>
+        <text class="t-s" x="58" y="456">Humans get ReadOnly by default.</text>
+        <text class="t-s" x="58" y="478">Changes only through the pipeline.</text>
+        <text class="t-s" x="58" y="494">Break-glass role for emergencies.</text>
+
+        <!-- non-prod OU -->
+        <rect class="zone-np" x="310" y="222" width="320" height="318" rx="10"/>
+        <text class="t-b" x="328" y="246">OU: non-prod</text>
+        <rect class="scp-off" x="328" y="256" width="284" height="26" rx="5"/><text class="t-m" x="470" y="273" text-anchor="middle">nonprod-cost</text>
+        <rect class="acct-np" x="328" y="296" width="284" height="64" rx="8"/>
+        <text class="t-b" x="342" y="318">staging</text><text class="t-m" x="342" y="338">VPC 10.16.0.0/16</text><text class="t-s" x="530" y="318">1000 USD</text>
+        <rect class="acct-np" x="328" y="372" width="284" height="64" rx="8"/>
+        <text class="t-b" x="342" y="394">test</text><text class="t-m" x="342" y="414">VPC 10.17.0.0/16</text><text class="t-s" x="530" y="394">500 USD</text>
+        <rect class="acct-np" x="328" y="448" width="284" height="80" rx="8"/>
+        <text class="t-b" x="342" y="470">sandbox</text><text class="t-m" x="342" y="490">VPC 10.18.0.0/16</text><text class="t-s" x="530" y="470">300 USD</text>
+        <text class="t-s" x="342" y="512">team stacks: payments, shop, alerts</text>
+
+        <!-- shared at root -->
+        <rect class="zone-sh" x="660" y="222" width="280" height="318" rx="10"/>
+        <text class="t-b" x="678" y="246">Shared accounts (at the root)</text>
+        <text class="t-s" x="678" y="262">Outside both OUs, root SCPs still apply</text>
+        <rect class="acct-sh" x="678" y="274" width="244" height="58" rx="8"/>
+        <text class="t-b" x="690" y="294">shared-security</text><text class="t-s" x="690" y="312">Delegated admin: GuardDuty, Security Hub,</text><text class="t-s" x="690" y="325">Config, Access Analyzer, CloudTrail, alerts</text>
+        <rect class="acct-sh" x="678" y="340" width="244" height="58" rx="8"/>
+        <text class="t-b" x="690" y="360">shared-log-archive</text><text class="t-s" x="690" y="378">Write-once archive: Object Lock + KMS,</text><text class="t-s" x="690" y="391">org CloudTrail, Config, flow logs</text>
+        <rect class="acct-sh" x="678" y="406" width="244" height="58" rx="8"/>
+        <text class="t-b" x="690" y="426">shared-tooling</text><text class="t-s" x="690" y="444">CI roles (OIDC) and Terraform state:</text><text class="t-s" x="690" y="457">encrypted, versioned, locked, replicated</text>
+        <rect class="acct-sh" x="678" y="472" width="244" height="58" rx="8"/>
+        <text class="t-b" x="690" y="492">shared-network</text><text class="t-s" x="690" y="510">Hub Transit Gateway shared to the</text><text class="t-s" x="690" y="523">other accounts (section 3)</text>
+      </svg>
+      </div>
+      <figcaption>Environment decides the OU. <code>prod</code> goes to the prod OU, staging, test and sandbox go to non-prod, and <code>shared</code> stays at the root, limited to an allow-list. A new environment needs an explicit mapping (ADR 0003). The module rejects any OU name other than prod and non-prod.</figcaption>
+    </figure>
+  </section>
+
+  <section aria-labelledby="h-guard">
+    <div>
+      <h2 id="h-guard">2. Guardrails</h2>
+      <p class="lede">Preventive controls are SCPs, rolled out in stages so a mistake hits one canary account first (ADR 0006). Detective controls watch every account.</p>
+    </div>
+    <div class="tw">
+    <table>
+      <thead><tr><th>SCP</th><th>Attached to</th><th>Stage now</th><th>What it denies</th></tr></thead>
+      <tbody>
+        <tr><td class="n mono">guardrails-core</td><td>Organisation root</td><td><span class="pill canary">canary</span></td><td>Leaving the organisation, the root user, IAM users and access keys, turning off audit services, changing the trail except by the pipeline, assuming root, and editing the break-glass and pipeline roles.</td></tr>
+        <tr><td class="n mono">region-restriction</td><td>Organisation root</td><td><span class="pill canary">canary</span></td><td>Anything outside eu-central-1 and eu-west-3. Global services are exempt.</td></tr>
+        <tr><td class="n mono">security-floor</td><td>Organisation root</td><td><span class="pill canary">canary</span></td><td>Instances without IMDSv2, and public S3 ACLs.</td></tr>
+        <tr><td class="n mono">prod-hardening</td><td>OU prod</td><td><span class="pill off">off</span></td><td>Deleting KMS keys and backups.</td></tr>
+        <tr><td class="n mono">nonprod-cost</td><td>OU non-prod</td><td><span class="pill off">off</span></td><td>Costly instance types and spending commitments.</td></tr>
+        <tr><td class="n mono">pci-cde</td><td>PCI accounts (prod-core)</td><td><span class="pill off">off</span></td><td>VPC peering, VPN and Direct Connect. Loosened to fit the shared network, so it needs a QSA review before it goes on.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="foot">Stages: <b>off</b>, then <b>canary</b> (one account), then <b>nonprod</b>, then <b>full</b>. AWS allows five SCPs per target, so at most four may be staged at once. The SCP behaviour is modelled in <code>scripts/scp_sim.py</code>. AWS has never enforced these policies here.</p>
+    <div class="grid">
+      <div class="card"><h3>Preventive</h3><ul>
+        <li>Staged SCPs (above)</li>
+        <li>Permissions boundary on pipeline roles and on team roles under <code>/workload/teams/&lt;team&gt;/</code></li>
+        <li>Secure-default modules: encryption on, public access off</li>
+        <li>CI source allow-list for team stacks, Kyverno admission in clusters</li></ul></div>
+      <div class="card"><h3>Detective</h3><ul>
+        <li>Organisation CloudTrail into the write-once archive</li>
+        <li>GuardDuty, Security Hub, Config, Access Analyzer from shared-security</li>
+        <li>Alert rules for root use, break-glass use, SCP and alert-pipeline changes, Identity Center changes</li>
+        <li>Nightly drift plan opens an issue for the owning team</li></ul></div>
+      <div class="card"><h3>Cost</h3><ul>
+        <li>A budget per account with alerts at 80% and 100%, plus a forecast alert</li>
+        <li>One organisation anomaly monitor by service</li>
+        <li>Report-only tag policy; Terraform default tags enforce on our side</li></ul></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-net">
+    <div>
+      <h2 id="h-net">3. Connectivity</h2>
+      <p class="lede">Every VPC has the same shape and attaches to one hub Transit Gateway. The hub keeps one route table per environment, so prod never learns a non-prod route (ADR 0009).</p>
+    </div>
+    <figure>
+      <div class="scroll">
+      <svg viewBox="0 0 980 400" role="img" aria-label="The prod-core VPC attaches to the prod route table of the hub Transit Gateway. Staging, test and sandbox attach to the non-prod route table. There is no route between the two tables.">
+        <defs>
+          <marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+        </defs>
+        <!-- hub -->
+        <rect class="zone-sh" x="300" y="20" width="380" height="150" rx="10"/>
+        <text class="t-b" x="318" y="44">shared-network: hub Transit Gateway</text>
+        <text class="t-s" x="318" y="60">No default association or propagation</text>
+        <rect class="acct-prod" x="318" y="76" width="160" height="76" rx="8"/>
+        <text class="t-b" x="332" y="98">route table: prod</text><text class="t-m" x="332" y="118">learns 10.0.0.0/16</text><text class="t-s" x="332" y="136">prod-core only</text>
+        <rect class="acct-np" x="502" y="76" width="160" height="76" rx="8"/>
+        <text class="t-b" x="516" y="98">route table: non-prod</text><text class="t-m" x="516" y="118">learns 10.16, 10.17,</text><text class="t-m" x="516" y="134">10.18 /16</text>
+        <path class="ln-x" d="M478 114 H502"/>
+        <text class="t-s" x="662" y="60" text-anchor="end" style="fill:var(--c-prod)">no route between prod and non-prod</text>
+
+        <!-- spokes -->
+        <rect class="zone-prod" x="40" y="230" width="230" height="150" rx="10"/>
+        <text class="t-b" x="56" y="254">prod-core VPC</text><text class="t-m" x="56" y="272">10.0.0.0/16</text>
+        <text class="t-s" x="56" y="294">3 AZs, 3 NAT gateways, IGW</text>
+        <text class="t-s" x="56" y="310">public, private and data subnets</text>
+        <text class="t-s" x="56" y="326">data tier NACL blocks other VPCs</text>
+        <text class="t-s" x="56" y="342">S3 + DynamoDB endpoints, flow logs</text>
+        <text class="t-s" x="56" y="364">EKS and PCI workloads</text>
+
+        <rect class="zone-np" x="330" y="230" width="190" height="150" rx="10"/>
+        <text class="t-b" x="346" y="254">staging VPC</text><text class="t-m" x="346" y="272">10.16.0.0/16</text>
+        <text class="t-s" x="346" y="294">same shape as prod:</text><text class="t-s" x="346" y="310">3 AZs, 3 NATs, 3 tiers</text><text class="t-s" x="346" y="326">flow logs on</text>
+        <rect class="zone-np" x="530" y="230" width="190" height="150" rx="10"/>
+        <text class="t-b" x="546" y="254">test VPC</text><text class="t-m" x="546" y="272">10.17.0.0/16</text>
+        <text class="t-s" x="546" y="294">same shape as prod:</text><text class="t-s" x="546" y="310">3 AZs, 3 NATs, 3 tiers</text><text class="t-s" x="546" y="326">flow logs on</text>
+        <rect class="zone-np" x="730" y="230" width="210" height="150" rx="10"/>
+        <text class="t-b" x="746" y="254">sandbox VPC</text><text class="t-m" x="746" y="272">10.18.0.0/16</text>
+        <text class="t-s" x="746" y="294">same shape as prod:</text><text class="t-s" x="746" y="310">3 AZs, 3 NATs, 3 tiers</text><text class="t-s" x="746" y="326">team stacks live here</text>
+
+        <!-- attachments -->
+        <path class="ln-prod" d="M155 230 V196 H398 V152" marker-end="url(#ar2)"/>
+        <path class="ln-np" d="M425 230 V200 H560 V152" marker-end="url(#ar2)"/>
+        <path class="ln-np" d="M625 230 V200 H582 V152" marker-end="url(#ar2)"/>
+        <path class="ln-np" d="M835 230 V190 H604 V152" marker-end="url(#ar2)"/>
+        <text class="t-s" x="166" y="216" style="fill:var(--c-prod)">attachment, /28 subnet per AZ</text>
+        <text class="t-s" x="740" y="184" style="fill:var(--c-nonprod)">attachments</text>
+      </svg>
+      </div>
+      <figcaption>Each VPC routes <code>10.0.0.0/8</code> to the Transit Gateway; the hub decides what is reachable. Attaching is pipeline-only (an SCP denies everyone else). The three non-prod VPCs can still reach each other. Route isolation is proven only as route table associations in an emulator, not as traffic.</figcaption>
+    </figure>
+    <p class="note">Cost to know about: twelve NAT gateways and the endpoints come to roughly 1,200 USD a month before any traffic (list prices, my estimate). Dropping interface endpoints in sandbox and test is the first lever.</p>
+  </section>
+
+  <section aria-labelledby="h-mgmt">
+    <div>
+      <h2 id="h-mgmt">4. Management: how changes and access work</h2>
+      <p class="lede">No console changes and no long-lived keys. Everything goes through Git and short-lived credentials.</p>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Pipeline</h3><ul>
+        <li>Pull request runs fmt, validate, tflint, checkov and a read-only plan</li>
+        <li>CODEOWNERS routes review by risk: team paths to the team, org, IAM, network and PCI paths to platform and security</li>
+        <li>Merge to main applies from GitHub Actions through OIDC to a <code>tf-apply</code> role behind a protected Environment</li>
+        <li>State: one per account per layer, in shared-tooling</li></ul></div>
+      <div class="card"><h3>Human access</h3><ul>
+        <li>IAM Identity Center: groups map to permission sets map to accounts, all in code</li>
+        <li>ReadOnly is the default; prod accepts only ReadOnly and SecurityAudit for groups other than break-glass</li>
+        <li>IAM users and access keys are denied by SCP</li></ul></div>
+      <div class="card"><h3>Self-service for teams</h3><ul>
+        <li>Teams own <code>live/&lt;env&gt;/&lt;account&gt;/&lt;team&gt;/&lt;stack&gt;</code> and use only catalog modules pinned by git tag</li>
+        <li>Roles come through a platform-owned file with a forced path and boundary</li>
+        <li>Apps deploy by GitOps from one deploy repo per team (<code>payments-deploy</code>, <code>shop-deploy</code>)</li></ul></div>
+      <div class="card"><h3>Module catalog</h3><ul>
+        <li>Org: account, ou, scp, scp-catalog</li>
+        <li>Platform: baseline, network (vpc, tgw, workload-sg), audit, access, finops, monitoring, state</li>
+        <li>Teams: storage/s3-bucket, messaging/sqs-queue, iam/service-role, database/rds-postgres. eks/cluster is platform-only.</li></ul></div>
+    </div>
+    <p class="note">Not proven: SCP and OIDC enforcement, alert delivery, Identity Center sign-in, cross-account Transit Gateway traffic, and anything EKS or RDS does at runtime. Account ids, emails and budgets are placeholders. Evidence for each component is in <code>docs/TESTING.md</code>.</p>
+  </section>
+
+  <p class="foot">Source: <code>live/_org</code>, <code>modules/org/scp-catalog</code>, <code>network/cidr-registry.json</code>, ADRs 0003, 0004, 0006 to 0010. Stages and budgets shown are the repository defaults.</p>
+</main>
+</body>
+</html>

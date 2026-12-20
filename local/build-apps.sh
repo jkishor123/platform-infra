@@ -8,7 +8,7 @@ cluster_exists || { echo "cluster $CLUSTER does not exist: run local/bootstrap-k
 # <example dir>|<team>/<service>  (the image is kind.local/<team>/<service>:<tag>, as in local/kind/values)
 for spec in "checkout|payments/checkout" "shop|shop/storefront"; do
   IFS='|' read -r dir ref <<<"$spec"
-  vf="$ROOT/gitops/env/non-prod/$ref/values.yaml"
+  vf="$ROOT/examples/team-repos/$ref/values.yaml"
   tag="$(python3 -I - "$vf" <<'PY'
 import re, sys
 m = re.search(r'^image:\n(?:[ \t]+.*\n)*?[ \t]+tag:\s*"?([^"\s#]+)', open(sys.argv[1]).read(), re.M)

@@ -38,7 +38,7 @@ Status: **met** (answered and the evidence exists), **partly** (answered, with a
 | 2.2 | Repo structure | CASE "Repos" | met | `gitops/` layout, `check_gitops.py` (57 tests) | none |
 | 2.3 | Environment promotion | CASE "Promotion and rollback" | partly | non-prod only; no prod folder | stated as designed |
 | 2.4 | Secrets | CASE "Secrets" | partly | ExternalSecret + Kyverno path policy; kind run with a fake store; one controller identity can read all teams' parameters | stated under weaknesses |
-| 2.5 | Rollbacks | CASE "Promotion and rollback" | met | `git revert` exercised on kind (`run-gitops.sh`, 41 PASS, last run recorded in TESTING) | none |
+| 2.5 | Rollbacks | CASE "Promotion and rollback" | met | `git revert` exercised on kind (`demo-flow.sh`, with every push made as the owning user, ADR 0020; see TESTING) | none |
 | 2.6 | How teams share a cluster | CASE "Sharing a cluster" | met | AppProject per team, Kyverno 81 expectations plus a flip control | count corrected 80 to 81 |
 | 2.7 | Standardised versus team choice | CASE "Standard vs team choice" | met | chart baseline | none |
 | 2.8 | How infrastructure and application delivery connect (a database) | CASE "Connecting infrastructure and apps", SSM path contract, `check_gitops.py` | partly | contract is static; no stack applies the database module; no real SSM read | stated |

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Idempotent bootstrap of the local kind demo (ADR 0018). Run it again and it changes nothing.
 #   1. kind cluster $CLUSTER (single control-plane node, local/kind/kind-config.yaml)
-#   2. in-cluster git server (image built locally and loaded into kind), seeded from this working tree
+#   2. in-cluster Gitea (ADR 0020): org, per-team users, three repositories, per-repository permissions, read-only Argo CD credentials; seeded from this working tree
 #   3. External Secrets, Kyverno, Argo CD from the pinned charts in gitops/versions.env (sha256 verified before install)
 #   4. the platform layer: `kubectl apply -k local/kind/bootstrap` (platform project + root Application); Argo CD then applies local/kind/platform from Git (ADR 0018)
 # Local only: Docker + kind, the network for images and chart archives. No AWS, no credentials. Never touches ~/.kube/config.
 # Usage: local/bootstrap-kind.sh            (cluster stays up; delete with: kind delete cluster --name zeal-demo)
 set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/lib/kind-common.sh"
-need_tools docker kind helm kubectl git python3 shasum
+need_tools docker kind helm kubectl git python3 shasum curl
 CHARTS="$STATE_DIR/charts"; mkdir -p "$CHARTS"
-cleanup() { git_pf_stop; }; trap cleanup EXIT
+cleanup() { gitea_pf_stop; }; trap cleanup EXIT
 
 # ---- charts: download once, verify sha256 every run ----
 for c in "argo-cd|$ARGOCD_CHART_URL|$ARGOCD_CHART_SHA256" "kyverno|$KYVERNO_CHART_URL|$KYVERNO_CHART_SHA256" "external-secrets|$ESO_CHART_URL|$ESO_CHART_SHA256" \
@@ -46,11 +46,15 @@ helm_release external-secrets "$(ls "$CHARTS"/external-secrets-*.tgz)" external-
 helm_release kyverno "$(ls "$CHARTS"/kyverno-*.tgz)" kyverno
 helm_release argocd "$(ls "$CHARTS"/argo-cd-*.tgz)" argocd -f "$ROOT/gitops/platform/argocd/values.yaml" --set 'configs.cm.timeout\.reconciliation=30s' --set dex.enabled=false
 
-# ---- in-cluster git server ----
-if ! docker image inspect kind.local/platform/gitserver:1 >/dev/null 2>&1; then docker build -q -t kind.local/platform/gitserver:1 "$ROOT/local/kind/gitserver" >/dev/null || fail "docker build gitserver"; fi
-load_image kind.local/platform/gitserver:1
-kubectl apply -f "$ROOT/local/kind/gitserver/gitserver.yaml" >/dev/null
-wait_for "git server is Available" 180 kubectl -n gitserver wait --for=condition=Available deployment/gitserver --timeout=5s
+# ---- in-cluster Gitea (ADR 0020): generated credentials live only in cluster Secrets ----
+kubectl create namespace gitea --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+python3 -I "$ROOT/local/gitea_setup.py" secrets
+kubectl apply -f "$ROOT/local/kind/gitea/gitea.yaml" >/dev/null
+wait_for "Gitea is Available" 300 kubectl -n gitea wait --for=condition=Available deployment/gitea --timeout=5s
+gitea_pf_start
+python3 -I "$ROOT/local/gitea_setup.py" configure --url "$GITEA_URL" || fail "gitea setup"
+gitea_pf_stop
+pass "Gitea configured (org, users, repositories, permissions, Argo CD read-only credentials)"
 "$ROOT/local/seed-gitserver.sh"
 
 # ---- secrets that never live in Git: the Grafana admin password (generated once, stored only in the cluster) ----

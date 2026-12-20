@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team deployment with Argo CD</title>
+<meta name="claude:search" content="Architecture sheet showing how two teams deploy to a shared Kubernetes cluster through Argo CD: who can write to which Git repository, which Argo CD project and namespace each team is limited to, and what the cluster checks. One diagram plus an access matrix and a table of locks. Resembles a GitOps multi-tenancy access diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Plan: reference sheet, same family as the AWS setup page. Each actor keeps one hue across the diagram:
+   platform (green), payments (blue), shop (amber). Red is only for denied paths. Layout: diagram first, then tables. */
+:root {
+  --bg: #f6f7f8;
+  --panel: #ffffff;
+  --ink: #16202a;
+  --muted: #5a6877;
+  --line: #cfd6dd;
+  --plat: #2f7d6b;
+  --pay: #1f6fb2;
+  --shop: #a8650f;
+  --deny: #b4322f;
+  --ok: #1d7a46;
+  --warn: #9a6a00;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11171d; --panel: #18212a; --ink: #e6ebf0; --muted: #9aa8b6; --line: #2d3946;
+    --plat: #62c4aa; --pay: #6db3ee; --shop: #e3a85a; --deny: #f08a86; --ok: #5fcb8b; --warn: #e0b04a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11171d; --panel: #18212a; --ink: #e6ebf0; --muted: #9aa8b6; --line: #2d3946;
+  --plat: #62c4aa; --pay: #6db3ee; --shop: #e3a85a; --deny: #f08a86; --ok: #5fcb8b; --warn: #e0b04a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); line-height: 1.5; }
+main { max-width: 1100px; margin: 0 auto; padding: 32px 20px 64px; display: flex; flex-direction: column; gap: 28px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; font-weight: 600; text-wrap: balance; }
+h2 { font-size: 18px; margin: 0 0 4px; font-weight: 600; }
+p { margin: 0; }
+.lede { color: var(--muted); max-width: 72ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.dash { width: 22px; height: 0; border-top: 2px dashed var(--deny); display: inline-block; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.scroll { overflow-x: auto; }
+svg { display: block; width: 100%; min-width: 820px; height: auto; font-family: var(--font-body); color: var(--ink); }
+figcaption { font-size: 13px; color: var(--muted); max-width: 92ch; }
+
+.t { fill: currentColor; font-size: 12.5px; }
+.t-b { fill: currentColor; font-size: 13px; font-weight: 600; }
+.t-s { fill: var(--muted); font-size: 11px; }
+.t-m { fill: currentColor; font-size: 11px; font-family: var(--font-mono); }
+.t-deny { fill: var(--deny); font-size: 11px; font-weight: 600; }
+.box { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.ln-plat { stroke: var(--plat); stroke-width: 2.2; fill: none; }
+.ln-pay { stroke: var(--pay); stroke-width: 2.2; fill: none; }
+.ln-shop { stroke: var(--shop); stroke-width: 2.2; fill: none; }
+.ln-deny { stroke: var(--deny); stroke-width: 1.8; fill: none; stroke-dasharray: 5 4; }
+.zone { fill: color-mix(in srgb, var(--muted) 6%, var(--panel)); stroke: var(--line); stroke-width: 1.2; }
+.b-plat { fill: color-mix(in srgb, var(--plat) 10%, var(--panel)); stroke: var(--plat); stroke-width: 1.4; }
+.b-pay { fill: color-mix(in srgb, var(--pay) 10%, var(--panel)); stroke: var(--pay); stroke-width: 1.4; }
+.b-shop { fill: color-mix(in srgb, var(--shop) 10%, var(--panel)); stroke: var(--shop); stroke-width: 1.4; }
+.f-plat { fill: var(--plat); } .f-pay { fill: var(--pay); } .f-shop { fill: var(--shop); }
+
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 760px; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 500; }
+td.n { white-space: nowrap; font-weight: 500; }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.w { color: var(--ok); }
+.pill.r { color: var(--warn); }
+.pill.x { color: var(--deny); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.note { border-left: 3px solid var(--warn); padding: 6px 12px; font-size: 13.5px; color: var(--muted); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); }
+.foot { font-size: 13px; color: var(--muted); }
+ol.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
+ol.steps b { color: var(--ink); font-weight: 500; }
+code { font-family: var(--font-mono); font-size: 12.5px; }
+@media (max-width: 480px) { main { padding: 20px 16px 48px; } h1 { font-size: 23px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Team deployment with Argo CD</h1>
+    <p class="lede">How a team gets a service onto the shared cluster, and what stops it from touching anyone else's repo, project or namespace. The cluster is kind locally and EKS in real life. Everything below was exercised on kind with Gitea standing in for GitHub.</p>
+    <div class="legend" aria-label="Colour key">
+      <span><i class="sw" style="background:var(--plat)"></i>platform team</span>
+      <span><i class="sw" style="background:var(--pay)"></i>payments team</span>
+      <span><i class="sw" style="background:var(--shop)"></i>shop team</span>
+      <span><i class="dash"></i>denied</span>
+    </div>
+  </header>
+
+  <section aria-labelledby="h-flow">
+    <div>
+      <h2 id="h-flow">Who can write where, and where it lands</h2>
+      <p class="lede">The only way to deploy is to write to your own team's deploy repo. Argo CD reads; nobody else's credentials are involved.</p>
+    </div>
+    <figure>
+      <div class="scroll">
+      <svg viewBox="0 0 1100 600" role="img" aria-label="Each team writes only to its own deploy repository. Argo CD reads the repositories with read-only credentials. Each team has its own ApplicationSet, AppProject and namespace. The payments team is denied on the platform and shop repositories.">
+        <defs>
+          <marker id="a-pl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--plat)"/></marker>
+          <marker id="a-py" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--pay)"/></marker>
+          <marker id="a-sh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--shop)"/></marker>
+          <marker id="a-gr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/></marker>
+          <marker id="a-dn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--deny)"/></marker>
+        </defs>
+
+        <text class="t-s" x="20" y="22" style="font-weight:600">PEOPLE</text>
+        <text class="t-s" x="270" y="22" style="font-weight:600">GIT REPOSITORIES</text>
+        <text class="t-s" x="556" y="22" style="font-weight:600">CLUSTER</text>
+
+        <!-- people -->
+        <rect class="b-plat" x="20" y="48" width="180" height="92" rx="8"/>
+        <text class="t-b" x="34" y="72">Platform team</text>
+        <text class="t-s" x="34" y="90">Chart, projects, policies,</text><text class="t-s" x="34" y="104">ApplicationSets, versions</text>
+        <text class="t-m" x="34" y="126">platform-team</text>
+
+        <rect class="b-pay" x="20" y="254" width="180" height="92" rx="8"/>
+        <text class="t-b" x="34" y="278">Payments team</text>
+        <text class="t-s" x="34" y="296">Service: checkout</text>
+        <text class="t-s" x="34" y="310">Changes: image tag, values</text>
+        <text class="t-m" x="34" y="332">payments-team</text>
+
+        <rect class="b-shop" x="20" y="460" width="180" height="92" rx="8"/>
+        <text class="t-b" x="34" y="484">Shop team</text>
+        <text class="t-s" x="34" y="502">Service: storefront</text>
+        <text class="t-s" x="34" y="516">Changes: image tag, values</text>
+        <text class="t-m" x="34" y="538">shop-team</text>
+
+        <!-- repos -->
+        <rect class="b-plat" x="270" y="48" width="220" height="92" rx="8"/>
+        <text class="t-b" x="284" y="72">platform-infra</text>
+        <text class="t-s" x="284" y="90">Helm chart, AppProjects,</text><text class="t-s" x="284" y="104">ApplicationSets, Kyverno</text>
+        <text class="t-s" x="284" y="124">main protected, push list</text>
+
+        <rect class="b-pay" x="270" y="254" width="220" height="92" rx="8"/>
+        <text class="t-b" x="284" y="278">payments-deploy</text>
+        <text class="t-m" x="284" y="298">checkout/values.yaml</text>
+        <text class="t-s" x="284" y="316">Values only, no manifests</text>
+        <text class="t-s" x="284" y="332">Write: payments team only</text>
+
+        <rect class="b-shop" x="270" y="460" width="220" height="92" rx="8"/>
+        <text class="t-b" x="284" y="484">shop-deploy</text>
+        <text class="t-m" x="284" y="504">storefront/values.yaml</text>
+        <text class="t-s" x="284" y="522">Values only, no manifests</text>
+        <text class="t-s" x="284" y="538">Write: shop team only</text>
+
+        <!-- writes -->
+        <path class="ln-plat" d="M200 94 H268" marker-end="url(#a-pl)"/>
+        <path class="ln-pay" d="M200 300 H268" marker-end="url(#a-py)"/>
+        <path class="ln-shop" d="M200 506 H268" marker-end="url(#a-sh)"/>
+        <text class="t-s" x="234" y="86" text-anchor="middle">write</text>
+        <text class="t-s" x="234" y="292" text-anchor="middle">write</text>
+        <text class="t-s" x="234" y="498" text-anchor="middle">write</text>
+
+        <!-- denied (payments) -->
+        <path class="ln-deny" d="M200 268 L268 126" marker-end="url(#a-dn)"/>
+        <path class="ln-deny" d="M200 332 L268 478" marker-end="url(#a-dn)"/>
+        <text class="t-deny" x="226" y="206" text-anchor="middle">denied</text>
+        <text class="t-deny" x="226" y="410" text-anchor="middle">denied</text>
+
+        <!-- cluster -->
+        <rect class="zone" x="540" y="30" width="540" height="540" rx="10"/>
+
+        <rect class="b-plat" x="556" y="48" width="508" height="92" rx="8"/>
+        <text class="t-b" x="570" y="72">Platform layer</text>
+        <text class="t-s" x="570" y="90">Argo CD (read-only credential per repo), app-of-apps, Kyverno,</text>
+        <text class="t-s" x="570" y="104">External Secrets, Prometheus, Grafana, Loki</text>
+        <text class="t-m" x="570" y="126">argocd  kyverno  monitoring  (exempt from team policies)</text>
+
+        <!-- pay row -->
+        <rect class="b-pay" x="556" y="254" width="140" height="92" rx="8"/>
+        <text class="t-b" x="568" y="278">ApplicationSet</text><text class="t-m" x="568" y="296">payments</text>
+        <text class="t-s" x="568" y="314">repo, project and</text><text class="t-s" x="568" y="328">namespace fixed</text>
+        <rect class="b-pay" x="716" y="254" width="160" height="92" rx="8"/>
+        <text class="t-b" x="728" y="278">AppProject</text><text class="t-m" x="728" y="296">payments</text>
+        <text class="t-s" x="728" y="314">sources: own repo +</text><text class="t-s" x="728" y="328">platform chart only</text>
+        <rect class="b-pay" x="896" y="254" width="168" height="92" rx="8"/>
+        <text class="t-b" x="908" y="278">Namespace</text><text class="t-m" x="908" y="296">payments</text>
+        <text class="t-s" x="908" y="314">checkout pods, quota,</text><text class="t-s" x="908" y="328">default-deny network</text>
+        <path class="ln-pay" d="M696 300 H714" marker-end="url(#a-py)"/>
+        <path class="ln-pay" d="M876 300 H894" marker-end="url(#a-py)"/>
+
+        <!-- shop row -->
+        <rect class="b-shop" x="556" y="460" width="140" height="92" rx="8"/>
+        <text class="t-b" x="568" y="484">ApplicationSet</text><text class="t-m" x="568" y="502">shop</text>
+        <text class="t-s" x="568" y="520">repo, project and</text><text class="t-s" x="568" y="534">namespace fixed</text>
+        <rect class="b-shop" x="716" y="460" width="160" height="92" rx="8"/>
+        <text class="t-b" x="728" y="484">AppProject</text><text class="t-m" x="728" y="502">shop</text>
+        <text class="t-s" x="728" y="520">sources: own repo +</text><text class="t-s" x="728" y="534">platform chart only</text>
+        <rect class="b-shop" x="896" y="460" width="168" height="92" rx="8"/>
+        <text class="t-b" x="908" y="484">Namespace</text><text class="t-m" x="908" y="502">shop</text>
+        <text class="t-s" x="908" y="520">storefront pods, quota,</text><text class="t-s" x="908" y="534">default-deny network</text>
+        <path class="ln-shop" d="M696 506 H714" marker-end="url(#a-sh)"/>
+        <path class="ln-shop" d="M876 506 H894" marker-end="url(#a-sh)"/>
+
+        <!-- Argo reads -->
+        <path class="ln" d="M490 94 H554" marker-end="url(#a-gr)"/>
+        <path class="ln" d="M490 300 H554" marker-end="url(#a-gr)"/>
+        <path class="ln" d="M490 506 H554" marker-end="url(#a-gr)"/>
+        <text class="t-s" x="522" y="86" text-anchor="middle">pull</text>
+        <text class="t-s" x="522" y="292" text-anchor="middle">pull</text>
+        <text class="t-s" x="522" y="498" text-anchor="middle">pull</text>
+
+        <!-- Kyverno band -->
+        <path class="ln" d="M980 140 V252" marker-end="url(#a-gr)"/>
+        <text class="t-s" x="988" y="200">Kyverno admission,</text>
+        <text class="t-s" x="988" y="214">non-root, limits,</text>
+        <text class="t-s" x="988" y="228">no latest tag,</text>
+        <text class="t-s" x="988" y="242">allowed registry</text>
+        <text class="t-s" x="988" y="256" style="display:none"></text>
+      </svg>
+      </div>
+      <figcaption>The shop team gets the mirror image of the payments denials. Argo CD never uses a team's credentials, and teams never see Argo CD's.</figcaption>
+    </figure>
+    <ol class="steps">
+      <li><b>Push.</b> A payments developer changes <code>checkout/values.yaml</code> in <code>payments-deploy</code>, usually the image tag.</li>
+      <li><b>Pull.</b> Argo CD sees the commit through its read-only credential for that repo.</li>
+      <li><b>Generate.</b> The payments ApplicationSet makes one Application per folder. Repo, project and namespace are fixed in a platform-owned file, never read from the team repo.</li>
+      <li><b>Check.</b> The payments AppProject allows only its own repo plus the platform chart, one namespace, and no cluster-scoped kinds.</li>
+      <li><b>Admit.</b> Kyverno checks the pods when they are created. A bad commit is refused and the old version keeps running.</li>
+      <li><b>Roll back.</b> <code>git revert</code> on the deploy repo. Argo CD also reverts manual edits in the cluster.</li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="h-acc">
+    <div>
+      <h2 id="h-acc">Access matrix</h2>
+      <p class="lede">What each actor can do to each repo, to Argo CD and to the cluster.</p>
+    </div>
+    <div class="tw">
+    <table>
+      <thead><tr><th>Actor</th><th>platform-infra</th><th>payments-deploy</th><th>shop-deploy</th><th>Argo CD</th><th>Namespaces</th></tr></thead>
+      <tbody>
+        <tr><td class="n"><span class="dot" style="background:var(--plat)"></span>Platform team</td>
+          <td><span class="pill w">write</span> push list only, main protected</td><td><span class="pill x">none</span></td><td><span class="pill x">none</span></td><td>Admin</td><td>Platform namespaces, and every team namespace through projects</td></tr>
+        <tr><td class="n"><span class="dot" style="background:var(--pay)"></span>Payments team</td>
+          <td><span class="pill x">none</span></td><td><span class="pill w">write</span></td><td><span class="pill x">none</span></td><td>View and sync <code>payments/*</code> only. Cannot create or delete Applications.</td><td><code>payments</code> only</td></tr>
+        <tr><td class="n"><span class="dot" style="background:var(--shop)"></span>Shop team</td>
+          <td><span class="pill x">none</span></td><td><span class="pill x">none</span></td><td><span class="pill w">write</span></td><td>View and sync <code>shop/*</code> only. Cannot create or delete Applications.</td><td><code>shop</code> only</td></tr>
+        <tr><td class="n"><span class="dot" style="background:var(--muted)"></span>Argo CD itself</td>
+          <td><span class="pill r">read-only</span></td><td><span class="pill r">read-only</span></td><td><span class="pill r">read-only</span></td><td>n/a</td><td>Applies only to destinations its AppProject allows</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-lock">
+    <div>
+      <h2 id="h-lock">What stops a team from stepping outside</h2>
+      <p class="lede">Each row is a separate lock, so one mistake does not open the others.</p>
+    </div>
+    <div class="tw">
+    <table>
+      <thead><tr><th>Attempt</th><th>Stopped by</th></tr></thead>
+      <tbody>
+        <tr><td>Push to another team's repo or to the platform repo</td><td>Git repository permissions. The server answers not found or not allowed. <code>main</code> on <code>platform-infra</code> accepts pushes only from its push list.</td></tr>
+        <tr><td>Name a folder like another team's service, to land in their namespace</td><td>The ApplicationSet fixes the namespace and project as literals, so the folder name does not matter.</td></tr>
+        <tr><td>Point an Application at another repo or an unlisted repo</td><td>AppProject <code>sourceRepos</code> lists exactly the team repo and <code>platform-infra</code>.</td></tr>
+        <tr><td>Deploy into another namespace or create a Namespace or ClusterRole</td><td>AppProject destination is one namespace; the cluster-scoped whitelist is empty. The team repo holds values only.</td></tr>
+        <tr><td>Create their own Application</td><td>Argo CD accepts Applications only from its own namespace, and the team role has no create right.</td></tr>
+        <tr><td>Ship a root container, a <code>latest</code> tag, no limits, or an unknown registry</td><td>Chart schema first, then Kyverno admission (seven baseline policies).</td></tr>
+        <tr><td>Read another team's secrets through External Secrets</td><td>Kyverno limits each ExternalSecret to <code>/&lt;its namespace&gt;/...</code>.</td></tr>
+        <tr><td>Reach another namespace's pods over the network</td><td>Default-deny NetworkPolicy per team namespace; only the monitoring namespace is allowed in to scrape.</td></tr>
+        <tr><td>A bad platform change</td><td><code>scripts/check_gitops.py</code> fails the platform pull request if a team's repo, project, ApplicationSet or namespace entry is missing or mismatched. 112 tests, and 18 of 18 deliberate rule breaks were caught.</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="note">Not proven: real GitHub teams, rulesets and required reviews (Gitea only models write access per repo and a protected main); GitHub App or deploy-key credentials; SSO group mapping (the offline RBAC check proves only our role lines); EKS runtime and Pod Identity. A team user can currently push straight to the main branch of their own repo with no review. Production should require one. Deleting a folder in a team repo removes that app, so write access is also the right to undeploy.</p>
+    <p class="foot">Source: <code>gitops/platform/projects</code>, <code>gitops/platform/applicationsets/teams</code>, <code>gitops/platform/kyverno</code>, ADR 0013, 0018, 0020. Run the checks yourself with <code>make kind-access</code> (136 checks, builds and deletes its own local cluster).</p>
+  </section>
+</main>
+</body>
+</html>

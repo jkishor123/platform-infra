@@ -2,22 +2,26 @@ import sys
 
 sys.dont_write_bytecode = True
 import importlib.util
+import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("check_gitops", REPO / "scripts" / "check_gitops.py")
+import os
+
+# CHECK_GITOPS_PATH points the tests at a mutated copy of the script (mutation checking: a deliberate break must make a test fail)
+spec = importlib.util.spec_from_file_location("check_gitops", os.environ.get("CHECK_GITOPS_PATH") or REPO / "scripts" / "check_gitops.py")
 cg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cg)
 
-COPY = ["gitops", "local/kind", ".github/CODEOWNERS", "live/non-prod/sandbox", "modules/storage/s3-bucket", "modules/messaging/sqs-queue",
+COPY = ["gitops", "local/kind", "examples/team-repos", ".github/CODEOWNERS", "live/non-prod/sandbox", "modules/storage/s3-bucket", "modules/messaging/sqs-queue",
         "modules/database/rds-postgres", "modules/iam/service-role"]
 SKIP = shutil.ignore_patterns(".terraform", ".terraform.lock.hcl", "tests", "*.md", "CHANGELOG.md")
-PAY = "gitops/env/non-prod/payments/checkout/values.yaml"
+PAY = "examples/team-repos/payments/checkout/values.yaml"
 PROJ = "gitops/platform/projects/payments.yaml"
-APPSET = "gitops/platform/applicationsets/non-prod.yaml"
+APPSET = "gitops/platform/applicationsets/teams/payments.yaml"
 
 
 class Base(unittest.TestCase):
@@ -41,6 +45,11 @@ class Base(unittest.TestCase):
         self.assertIn(old, t, f"test setup: {old!r} not in {rel}")
         p.write_text(t.replace(old, new, count))
 
+    def set_source_repos(self, rel, repos):
+        p = self.root / rel
+        body = " []\n" if not repos else "\n" + "".join(f"    - {r}\n" for r in repos)
+        p.write_text(re.sub(r"  sourceRepos:(?: \[\]\n|\n(?:    - .*\n)+)", "  sourceRepos:" + body, p.read_text(), count=1))
+
     def errs(self):
         return cg.problems(self.root)[0]
 
@@ -62,12 +71,12 @@ class Baseline(Base):
 
 class Projects(Base):
     def test_empty_source_repos(self):
-        self.edit(PROJ, "sourceRepos:\n    - https://github.com/jkishor123/platform-infra.git", "sourceRepos: []")
+        self.set_source_repos(PROJ, [])
         self.assertFails("sourceRepos must list")
 
     def test_wildcard_and_foreign_repo(self):
-        self.edit(PROJ, "- https://github.com/jkishor123/platform-infra.git", "- '*'")
-        self.assertFails("is not the platform repository")
+        self.set_source_repos(PROJ, ["'*'"])
+        self.assertFails("sourceRepos must be exactly")
 
     def test_wildcard_destination_namespace(self):
         self.edit(PROJ, "namespace: payments", "namespace: '*'")
@@ -120,43 +129,38 @@ class Projects(Base):
 
 class Apps(Base):
     def test_project_default(self):
-        self.edit(APPSET, "project: '{{ index .path.segments 3 }}'", "project: default")
-        self.assertFails("must be the same expression")
+        self.edit(APPSET, "      project: payments\n", "      project: default\n")
+        self.assertFails("must be an existing team AppProject")
 
-    def test_unknown_expression_fails_closed(self):
-        self.edit(APPSET, "project: '{{ index .path.segments 3 }}'", "project: '{{ .path.basename }}'")
-        self.assertFails("is not understood")
-
-    def test_project_and_namespace_from_different_segments(self):
-        self.edit(APPSET, "namespace: '{{ index .path.segments 3 }}'", "namespace: '{{ index .path.segments 4 }}'")
-        self.assertFails("must be the same expression")
+    def test_project_taken_from_the_team_repository_fails(self):
+        self.edit(APPSET, "      project: payments\n", "      project: '{{ .path.basename }}'\n")
+        self.assertFails("must be a literal")
 
     def test_foreign_source_repo(self):
-        self.edit(APPSET, "- repoURL: https://github.com/jkishor123/platform-infra.git\n          targetRevision: main\n          ref: values",
+        self.edit(APPSET, "- repoURL: https://github.com/jkishor123/payments-deploy.git\n          targetRevision: main\n          ref: values",
                   "- repoURL: https://example.com/evil.git\n          targetRevision: main\n          ref: values")
-        self.assertFails("is not the platform repository")
+        self.assertFails("the values source must be the team's repository")
 
-    def test_generator_path_must_be_namespace_then_app(self):
-        self.edit(APPSET, "gitops/env/non-prod/*/*", "gitops/env/non-prod/*")
-        self.assertFails("must be gitops/env/<cluster>/*/*")
+    def test_generator_path_must_be_the_top_level_folders(self):
+        self.edit(APPSET, '          - path: "*"\n', '          - path: "*/*"\n')
+        self.assertFails("generator directories must be exactly")
 
     def test_values_file_must_be_the_folders_own(self):
-        self.edit(APPSET, "$values/{{ .path.path }}/values.yaml", "$values/gitops/env/non-prod/payments/checkout/values.yaml")
-        self.assertFails("valueFiles must be exactly")
+        self.edit(APPSET, "$values/{{ .path.path }}/values.yaml", "$values/checkout/values.yaml")
+        self.assertFails("chart helm must have only valueFiles exactly")
 
     def test_chart_source_must_be_the_golden_path(self):
         self.edit(APPSET, "path: gitops/templates/service", "path: gitops/platform/projects")
-        self.assertFails("the only chart source must be")
+        self.assertFails("the chart source must be")
 
-    def test_folder_without_project_is_caught_in_the_pull_request(self):
-        (self.root / "gitops/env/non-prod/ghost/app").mkdir(parents=True)
-        (self.root / "gitops/env/non-prod/ghost/app/values.yaml").write_text((self.root / PAY).read_text())
-        self.assertFails("ghost", "not a team AppProject")
-
-    def test_folder_named_default(self):
-        (self.root / "gitops/env/non-prod/default/app").mkdir(parents=True)
-        (self.root / "gitops/env/non-prod/default/app/values.yaml").write_text((self.root / PAY).read_text())
-        self.assertFails("'default'")
+    def test_standalone_application_source_repo(self):
+        app = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: x, namespace: argocd}\nspec:\n  project: payments\n"
+               "  source: {repoURL: %s, path: p, targetRevision: main}\n  destination: {server: https://kubernetes.default.svc, namespace: payments}\n")
+        for ok in ("https://github.com/jkishor123/payments-deploy.git", "https://github.com/jkishor123/platform-infra.git"):
+            (self.root / "gitops/extra.yaml").write_text(app % ok)
+            self.assertClean()
+        (self.root / "gitops/extra.yaml").write_text(app % "https://github.com/jkishor123/shop-deploy.git")
+        self.assertFails("neither the team's deploy repository nor the platform repository")
 
     def test_standalone_application_must_use_a_team_project(self):
         app = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: x, namespace: argocd}\nspec:\n  project: %s\n"
@@ -192,11 +196,11 @@ class EnvPaths(Base):
         self.assertFails("not in an allowed registry")
 
     def test_manifest_in_env_path(self):
-        (self.root / "gitops/env/non-prod/payments/checkout/clusterrole.yaml").write_text("kind: ClusterRole\n")
-        self.assertFails("may hold only values.yaml")
+        (self.root / "examples/team-repos/payments/checkout/clusterrole.yaml").write_text("kind: ClusterRole\n")
+        self.assertFails("may hold only <service>/values.yaml")
 
     def test_deeper_folder(self):
-        (self.root / "gitops/env/non-prod/payments/checkout/extra").mkdir()
+        (self.root / "examples/team-repos/payments/checkout/extra").mkdir()
         self.assertFails("deeper than")
 
     def test_team_mismatch(self):
@@ -242,33 +246,24 @@ class Rendered(Base):
 
 class Owners(Base):
     CO = ".github/CODEOWNERS"
+    GO = "/gitops/                              @your-org/platform-team @your-org/security-team\n"
 
-    def test_team_entry_missing(self):
-        self.edit(self.CO, "/gitops/env/non-prod/payments/        @your-org/payments-team\n", "")
-        self.assertFails("gitops/env/non-prod/payments/ needs an entry owned by the team alone")
+    def test_a_team_line_for_a_gitops_path_is_refused(self):
+        (self.root / self.CO).write_text((self.root / self.CO).read_text() + "/gitops/platform/applicationsets/teams/payments.yaml @your-org/payments-team\n")
+        self.assertFails("must be owned by platform + security only")
 
-    def test_team_entry_before_the_general_rule_loses(self):
-        t = (self.root / self.CO).read_text()
-        line = "/gitops/env/non-prod/payments/        @your-org/payments-team\n"
-        t = t.replace(line, "") + line  # still last: control
-        (self.root / self.CO).write_text(t)
-        self.assertClean()
-        t = t.replace(line, "").replace("/gitops/                              @your-org/platform-team @your-org/security-team\n",
-                                         line + "/gitops/                              @your-org/platform-team @your-org/security-team\n")
-        (self.root / self.CO).write_text(t)
-        self.assertFails("gitops/env/non-prod/payments/ needs an entry owned by the team alone")
-
-    def test_team_entry_with_platform_too(self):
-        self.edit(self.CO, "/gitops/env/non-prod/shop/            @your-org/shop-team", "/gitops/env/non-prod/shop/            @your-org/shop-team @your-org/platform-team")
-        self.assertFails("gitops/env/non-prod/shop/ needs an entry owned by the team alone")
-
-    def test_team_entry_for_the_wrong_team(self):
-        self.edit(self.CO, "/gitops/env/non-prod/shop/            @your-org/shop-team", "/gitops/env/non-prod/shop/            @your-org/payments-team")
-        self.assertFails("must be owned by @<org>/shop-team only")
+    def test_a_team_line_for_the_dormant_prod_folder_is_refused(self):
+        (self.root / self.CO).write_text((self.root / self.CO).read_text() + "/gitops/env/prod/payments/ @your-org/payments-team\n")
+        self.assertFails("gitops/env/prod/payments/checkout/values.yaml must be owned by platform + security only")
 
     def test_platform_files_without_security(self):
-        self.edit(self.CO, "/gitops/                              @your-org/platform-team @your-org/security-team", "/gitops/                              @your-org/platform-team")
+        self.edit(self.CO, self.GO, "/gitops/                              @your-org/platform-team\n")
         self.assertFails("must be owned by the platform and security teams")
+
+    def test_gitops_without_any_rule_is_refused(self):
+        t = (self.root / self.CO).read_text().replace(self.GO, "")
+        (self.root / self.CO).write_text(t.replace("/examples/team-repos/                 @your-org/platform-team @your-org/security-team\n", ""))
+        self.assertFails("CODEOWNERS:")
 
 
 class Schemas(Base):
@@ -325,6 +320,175 @@ class Contract(Base):
     def test_other_published_attributes_are_accepted(self):
         self.edit(PAY, "attribute: bucket_name", "attribute: bucket_arn")
         self.assertClean()
+
+
+SHOPSET = "gitops/platform/applicationsets/teams/shop.yaml"
+SEED = "examples/team-repos"
+PAYREPO = "https://github.com/jkishor123/payments-deploy.git"
+SHOPREPO = "https://github.com/jkishor123/shop-deploy.git"
+
+
+class PerTeam(Base):
+    """ADR 0020: one ApplicationSet, AppProject, namespace and repository per team; literals; no cross references."""
+
+    def copy(self, src, dst, old, new):
+        s = self.root / src
+        d = self.root / dst
+        d.write_text(s.read_text().replace(old, new))
+
+    def test_baseline_is_clean_and_seed_folders_become_applications(self):
+        self.assertClean()
+
+    def test_team_without_an_applicationset(self):
+        (self.root / SHOPSET).unlink()
+        self.assertFails("team 'shop' needs exactly one ApplicationSet (found 0")
+
+    def test_team_with_two_applicationsets(self):
+        self.copy(APPSET, "gitops/platform/applicationsets/teams/payments-second.yaml", "name: team-payments", "name: team-payments-second")
+        self.assertFails("team 'payments' needs exactly one ApplicationSet (found 2")
+
+    def test_team_with_two_appprojects(self):
+        self.copy(PROJ, "gitops/platform/projects/payments-copy.yaml", "x", "x")
+        self.assertFails("AppProject 'payments' is defined twice")
+
+    def test_team_with_two_tenant_namespaces(self):
+        self.copy("gitops/platform/tenants/payments.yaml", "gitops/platform/tenants/payments2.yaml", "x", "x")
+        self.assertFails("tenant Namespace 'payments' is defined twice")
+
+    def test_two_teams_on_one_repository(self):
+        self.edit(SHOPSET, SHOPREPO, PAYREPO, count=2)
+        self.assertFails("share the repository", "must be the team's deploy repository")
+
+    def test_project_lists_another_teams_repository(self):
+        self.set_source_repos(PROJ, [SHOPREPO, "https://github.com/jkishor123/platform-infra.git"])
+        self.assertFails("sourceRepos must be exactly")
+
+    def test_project_lists_an_extra_repository(self):
+        self.set_source_repos(PROJ, [PAYREPO, "https://github.com/jkishor123/platform-infra.git", SHOPREPO])
+        self.assertFails("sourceRepos must be exactly")
+
+    def test_project_without_the_platform_repository(self):
+        self.set_source_repos(PROJ, [PAYREPO])
+        self.assertFails("sourceRepos must be exactly")
+
+    def test_project_repository_order_is_part_of_the_contract(self):
+        self.set_source_repos(PROJ, ["https://github.com/jkishor123/platform-infra.git", PAYREPO])
+        self.assertFails("sourceRepos must be exactly")
+
+    def test_team_id_that_is_a_dash_prefix_of_another(self):
+        self.copy("gitops/platform/projects/shop.yaml", "gitops/platform/projects/shop-x.yaml", "shop", "shop-x")
+        self.copy("gitops/platform/tenants/shop.yaml", "gitops/platform/tenants/shop-x.yaml", "shop", "shop-x")
+        self.assertFails("could collide")
+
+    # -- the ApplicationSet is platform-owned: nothing a team writes can choose the repository, project or namespace
+    def test_generator_repository_from_a_template(self):
+        self.edit(APPSET, "        repoURL: https://github.com/jkishor123/payments-deploy.git\n        revision", "        repoURL: '{{ .path.basename }}'\n        revision")
+        self.assertFails("generator repoURL must be a literal")
+
+    def test_generator_repository_is_another_teams(self):
+        self.edit(APPSET, "        repoURL: https://github.com/jkishor123/payments-deploy.git\n        revision", f"        repoURL: {SHOPREPO}\n        revision")
+        self.assertFails("generator repository", "must be the team's deploy repository")
+
+    def test_namespace_from_a_template(self):
+        self.edit(APPSET, "        namespace: payments\n", "        namespace: '{{ .path.basename }}'\n")
+        self.assertFails("destination.namespace must be a literal", "must be the literal team namespace")
+
+    def test_namespace_of_another_team(self):
+        self.edit(APPSET, "        namespace: payments\n", "        namespace: shop\n")
+        self.assertFails("must be the literal team namespace 'payments'")
+
+    def test_destination_server_from_a_template(self):
+        self.edit(APPSET, "        server: https://kubernetes.default.svc\n        namespace: payments", "        server: '{{ .path.basename }}'\n        namespace: payments")
+        self.assertFails("destination.server must be a literal")
+
+    def test_project_of_another_team(self):
+        self.edit(APPSET, "      project: payments\n", "      project: shop\n")
+        self.assertFails("generator repository")
+
+    def test_template_patch_is_refused(self):
+        self.edit(APPSET, "spec:\n  goTemplate: true\n", "spec:\n  goTemplate: true\n  templatePatch: |\n    spec:\n      project: '{{ .path.basename }}'\n")
+        self.assertFails("spec.templatePatch is not allowed")
+
+    def test_files_generator_is_refused(self):
+        self.edit(APPSET, "        directories:\n          - path: \"*\"\n          - path: \".*\"       # no hidden folder (.github, .git) becomes an app\n            exclude: true\n", "        files:\n          - path: \"*/config.json\"\n")
+        self.assertFails("generator key 'files' is not allowed")
+
+    def test_second_generator_is_refused(self):
+        self.edit(APPSET, "  template:\n", "    - list: {elements: [{x: y}]}\n  template:\n")
+        self.assertFails("exactly one git generator")
+
+    def test_hidden_folders_must_stay_excluded(self):
+        self.edit(APPSET, "          - path: \".*\"       # no hidden folder (.github, .git) becomes an app\n            exclude: true\n", "")
+        self.assertFails("generator directories must be exactly")
+
+    def test_inline_helm_parameters_are_refused(self):
+        self.edit(APPSET, "            valueFiles:\n", "            parameters: [{name: team, value: shop}]\n            valueFiles:\n")
+        self.assertFails("chart helm must have only valueFiles")
+
+    def test_application_name_not_from_the_folder(self):
+        self.edit(APPSET, "'payments-{{ .path.basename }}'", "'{{ .path.basename }}'")
+        self.assertFails("Application name must be 'payments-{{ .path.basename }}'")
+
+    def test_chart_from_the_team_repository(self):
+        self.edit(APPSET, "- repoURL: https://github.com/jkishor123/platform-infra.git\n          targetRevision: main\n          path: gitops/templates/service",
+                  f"- repoURL: {PAYREPO}\n          targetRevision: main\n          path: gitops/templates/service")
+        self.assertFails("the chart source must be")
+
+    def test_revision_from_a_template(self):
+        self.edit(APPSET, "          targetRevision: main\n          ref: values", "          targetRevision: '{{ .path.basename }}'\n          ref: values")
+        self.assertFails("values source targetRevision must be a literal")
+
+    # -- no team file refers to another team's repository
+    def test_a_team_file_refers_to_another_teams_repository(self):
+        (self.root / PAY).write_text((self.root / PAY).read_text() + "# deploys like shop-deploy\n")
+        self.assertFails("refers to team 'shop'")
+        (self.root / PAY).write_text((self.root / PAY).read_text().replace("shop-deploy", "payments-deploy"))
+        self.assertClean()   # control: naming its own repository is fine
+
+    def test_kind_values_of_a_team_refer_to_another_teams_repository(self):
+        p = self.root / "local/kind/values/shop/storefront.yaml"
+        p.write_text(p.read_text() + "# see payments-deploy\n")
+        self.assertFails("refers to team 'payments'")
+
+    # -- the seed content of a team repository
+    def test_extra_file_in_a_team_repository(self):
+        (self.root / SEED / "payments/notes.txt").write_text("x")
+        self.assertFails("may hold only <service>/values.yaml")
+
+    def test_codeowners_and_readme_templates_are_allowed(self):
+        (self.root / SEED / "payments/README.md").write_text("# payments-deploy\n")
+        (self.root / SEED / "payments/CODEOWNERS").write_text("* @your-org/payments-team\n")
+        self.assertClean()
+
+    def test_hidden_folder_in_a_team_repository(self):
+        (self.root / SEED / "payments/.github").mkdir()
+        (self.root / SEED / "payments/.github/values.yaml").write_text((self.root / PAY).read_text())
+        self.assertFails("service folder '.github'")
+
+    def test_service_folder_that_is_not_a_valid_name(self):
+        (self.root / SEED / "payments/my_svc").mkdir()
+        self.assertFails("service folder 'my_svc'")
+        shutil.rmtree(self.root / SEED / "payments/my_svc")
+        (self.root / SEED / ("payments/" + "x" * 41)).mkdir()
+        self.assertFails("service folder")
+
+    def test_team_folder_without_a_project(self):
+        (self.root / SEED / "ghost/app").mkdir(parents=True)
+        (self.root / SEED / "ghost/app/values.yaml").write_text((self.root / PAY).read_text())
+        self.assertFails("team folder 'ghost' has no team AppProject")
+
+    def test_team_folder_named_default(self):
+        (self.root / SEED / "default/app").mkdir(parents=True)
+        (self.root / SEED / "default/app/values.yaml").write_text((self.root / PAY).read_text())
+        self.assertFails("'default'")
+
+    def test_values_file_at_the_top_of_the_team_repository(self):
+        (self.root / SEED / "payments/values.yaml").write_text("team: payments\n")
+        self.assertFails("may hold only <service>/values.yaml")
+
+    def test_a_service_folder_that_claims_another_team(self):
+        self.edit(PAY, "team: payments", "team: shop")
+        self.assertFails("values.team 'shop' must equal the team 'payments'")
 
 
 BOOT = "gitops/bootstrap/platform-project.yaml"
@@ -413,8 +577,8 @@ class Platform(Base):
 
     def test_kind_overlay_namespace_is_checked_too(self):
         (self.root / "local/kind/ns.yaml").write_text(
-            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: gitserver\n  labels: {platform.ztask.com/tenant: 'true'}\n")
-        self.assertFails("platform namespace 'gitserver' must not carry")
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: gitea\n  labels: {platform.ztask.com/tenant: 'true'}\n")
+        self.assertFails("platform namespace 'gitea' must not carry")
 
     def test_policy_exemption_list_drifts(self):
         self.edit(POLICY, ", 'monitoring']", "]")
@@ -429,16 +593,12 @@ class Platform(Base):
         self.assertFails("no platform-namespace exemption condition")
 
     def test_dormant_example_listed_in_a_kustomization(self):
-        self.edit(KUST, "  - applicationsets/non-prod.yaml\n", "  - applicationsets/non-prod.yaml\n  - applicationsets/prod.example.yaml\n")
+        self.edit(KUST, "  - applicationsets/teams/payments.yaml\n", "  - applicationsets/teams/payments.yaml\n  - applicationsets/teams/payments-prod.example.yaml\n")
         self.assertFails("a dormant example; examples must never be applied")
 
     def test_dormant_example_listed_in_the_kind_overlay(self):
-        self.edit("local/kind/platform/kustomization.yaml", "resources:\n", "resources:\n  - ../../../gitops/platform/applicationsets/prod.example.yaml\n")
+        self.edit("local/kind/platform/kustomization.yaml", "resources:\n", "resources:\n  - ../../../gitops/platform/applicationsets/teams/payments-prod.example.yaml\n")
         self.assertFails("a dormant example")
-
-    def test_prod_folder_needs_a_team_codeowner(self):
-        self.edit(".github/CODEOWNERS", "/gitops/env/prod/payments/            @your-org/payments-team", "# removed")
-        self.assertFails("gitops/env/prod/payments/ needs an entry owned by the team alone")
 
     def test_prod_example_is_checked_like_any_environment(self):
         self.edit("gitops/env/prod/payments/checkout/values.yaml", 'tag: "1.0.0"', 'tag: "latest"')

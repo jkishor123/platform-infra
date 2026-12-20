@@ -1,0 +1,44 @@
+# DORMANT EXAMPLE (ADR 0018, ADR 0020): what the production ApplicationSet of one team would look like. It is NOT listed in any kustomization, so
+# it is never applied, and scripts/check_gitops.py fails if a kustomization lists a *.example.yaml file.
+# Differences from teams/payments.yaml: it tracks the `release` branch of the team's deploy repository (only a protected promotion changes it,
+# not `main`), targets a separate production cluster by name, and has NO automated sync: a human with the team's `deployer` role syncs.
+# The values it reads have the shape of gitops/env/prod/payments/checkout/values.yaml (kept here as the example of a prod folder).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: team-payments-prod
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/jkishor123/payments-deploy.git
+        revision: release
+        directories:
+          - path: "*"
+          - path: ".*"
+            exclude: true
+  template:
+    metadata:
+      name: 'prod-payments-{{ .path.basename }}'
+      labels:
+        team: payments
+    spec:
+      project: payments
+      sources:
+        - repoURL: https://github.com/jkishor123/platform-infra.git
+          targetRevision: release
+          path: gitops/templates/service
+          helm:
+            valueFiles:
+              - $values/{{ .path.path }}/values.yaml
+        - repoURL: https://github.com/jkishor123/payments-deploy.git
+          targetRevision: release
+          ref: values
+      destination:
+        name: prod-eks   # a cluster registered by the platform team; the team AppProject would also need this destination
+        namespace: payments
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=false
