@@ -109,11 +109,30 @@ Needs Terraform 1.15.x, Python 3 (a venv with checkov, parliament, zizmor and Py
 | [`docs/CASE.md`](docs/CASE.md) | The design document, diagram, two decision records, assumptions and questions |
 | [`docs/TESTING.md`](docs/TESTING.md) | What is tested where (static, mocked, model, Moto, LocalStack) and what is not tested |
 | [`docs/EXCEPTIONS.md`](docs/EXCEPTIONS.md) | Checkov skips, emulator-only switches, SCP exemptions, accepted risks, placeholders, open gaps |
-| [`docs/adr/`](docs/adr) | Decision records 0001-0017 (account creation, orchestration, OIDC, state, SCPs, audit, access, networking, detection and FinOps, pipeline hardening, module versioning, GitOps scope and tenancy, team-stack policy, EKS module, team IAM roles and databases in the catalog, detection completion and the organization-principal guard) |
+| [`docs/adr/`](docs/adr) | Decision records 0001-0020 (account creation, orchestration, OIDC, state, SCPs, audit, access, networking, detection and FinOps, pipeline hardening, module versioning, GitOps scope and tenancy, team-stack policy, EKS module, team IAM roles and databases in the catalog, detection completion and the organization-principal guard, in-cluster git source and app-of-apps, observability stack, one deploy repository per team) |
 | [`docs/PLAN.md`](docs/PLAN.md) | The original plan: options considered, scoring and the build order |
 | [`docs/runbooks/`](docs/runbooks) | Bootstrap, human access and break-glass, importing an existing organization, state recovery, rolling back an infrastructure change |
 | [`docs/spike/SUMMARY.md`](docs/spike/SUMMARY.md) | What each emulator can and cannot do |
 | [`CLAUDE.md`](CLAUDE.md) | Binding project requirements and engineering guardrails |
+
+## Diagrams
+
+Three views of the platform. Each image links to the full page, which adds the guardrails table, the access matrix and what stops each attempt.
+GitHub shows `.html` files as source, so the links open in a browser only after GitHub Pages is switched on for this repository (Settings > Pages > Deploy from a branch > `main` or your branch, folder `/docs`); until then open the file locally.
+
+| Diagram | Page |
+|---|---|
+| Organisation: OUs and accounts | [`aws-setup.html`](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html) · [source](docs/diagrams/aws-setup.html) |
+| Connectivity: hub Transit Gateway, one route table per environment | [`aws-setup.html`](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html) · [source](docs/diagrams/aws-setup.html) |
+| Team deployment with Argo CD: repos, projects, namespaces, permissions | [`team-deploy.html`](https://jkishor123.github.io/platform-infra/diagrams/team-deploy.html) · [source](docs/diagrams/team-deploy.html) |
+
+[![Organisation: OUs and accounts](docs/diagrams/aws-org.png)](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html)
+
+[![Connectivity: hub Transit Gateway](docs/diagrams/aws-network.png)](https://jkishor123.github.io/platform-infra/diagrams/aws-setup.html)
+
+[![Team deployment with Argo CD](docs/diagrams/team-deploy.png)](https://jkishor123.github.io/platform-infra/diagrams/team-deploy.html)
+
+The developer workflow diagram is the Mermaid block in [`docs/CASE.md`](docs/CASE.md) (source: `docs/diagrams/workflow.mmd`). The images are screenshots; regenerate them after changing a page.
 
 ## Engineering rules enforced here
 
