@@ -1,8 +1,9 @@
 module "scp_catalog" {
   source = "../../modules/org/scp-catalog"
 
-  # The security account's pipeline role maintains the us-east-1 alert rules/topic/key (events and SNS are not global services).
-  region_exempt_principal_arns = ["arn:aws:iam::${module.account[var.delegated_admin_account].id}:role/tf-apply"]
+  # The pipeline roles of the security account and of the member accounts with an alerts stack maintain the us-east-1 alert rules/topic/key
+  # (events and SNS are not global services).
+  region_exempt_principal_arns = [for n in toset(concat([var.delegated_admin_account], var.alert_member_accounts)) : "arn:aws:iam::${module.account[n].id}:role/tf-apply"]
 }
 
 locals {

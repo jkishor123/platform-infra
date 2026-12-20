@@ -1,0 +1,59 @@
+# Golden-path defaults. A team overrides only what it must, in gitops/env/<cluster>/<namespace>/<app>/values.yaml.
+# The three identity values feed the labels, the Pod Identity service account name and the SSM path convention.
+team: ""         # the namespace and AppProject name; required
+service: ""      # service name; required (also the ServiceAccount name Pod Identity associates with a role)
+environment: ""  # sandbox | staging | test | prod, as in the Terraform stack's `environment`; required
+
+image:
+  repository: "" # an allowed registry only (Kyverno `restrict-image-registries`); required
+  tag: ""        # the ONLY value a release changes; never "latest"; required
+  pullPolicy: IfNotPresent
+
+replicaCount: 2        # ignored while autoscaling is enabled
+containerPort: 8080
+env: {}                # plain, non-secret environment variables (name: value)
+resources:
+  requests: {cpu: 100m, memory: 128Mi}
+  limits: {cpu: 500m, memory: 256Mi}
+probes:
+  path: /healthz
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
+containerSecurityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: [ALL]}
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+pdb:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  # Pods in these namespaces (by name) may call the service in addition to its own namespace.
+  ingressFromNamespaces: []
+  # Egress is DNS and HTTPS only. Anything else (a database port, another service) is added here deliberately.
+  extraEgress: []
+
+serviceAccount:
+  create: true # name = .Values.service; the Pod Identity association (Terraform, iam/service-role) is keyed on namespace + this name
+
+# Values read from SSM Parameter Store through External Secrets Operator. The path is the catalog convention
+# /<team>/<service>/<environment>/<resource>/<attribute> (modules publish it; see scripts/check_gitops.py contract rule).
+externalSecret:
+  enabled: false
+  store: aws-parameter-store # the platform's ClusterSecretStore
+  refreshInterval: 1h
+  # - {secretKey: ORDERS_QUEUE_URL, resource: orders, attribute: queue_url}
+  data: []

@@ -1,0 +1,331 @@
+import sys
+
+sys.dont_write_bytecode = True
+import importlib.util
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("check_gitops", REPO / "scripts" / "check_gitops.py")
+cg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cg)
+
+COPY = ["gitops", ".github/CODEOWNERS", "live/non-prod/sandbox", "modules/storage/s3-bucket", "modules/messaging/sqs-queue",
+        "modules/database/rds-postgres", "modules/iam/service-role"]
+SKIP = shutil.ignore_patterns(".terraform", ".terraform.lock.hcl", "tests", "*.md", "CHANGELOG.md")
+PAY = "gitops/env/non-prod/payments/checkout/values.yaml"
+PROJ = "gitops/platform/projects/payments.yaml"
+APPSET = "gitops/platform/applicationsets/non-prod.yaml"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.root = Path(self.d.name)
+        for c in COPY:
+            src, dst = REPO / c, self.root / c
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_dir():
+                shutil.copytree(src, dst, ignore=SKIP)
+            else:
+                shutil.copy(src, dst)
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def edit(self, rel, old, new, count=1):
+        p = self.root / rel
+        t = p.read_text()
+        self.assertIn(old, t, f"test setup: {old!r} not in {rel}")
+        p.write_text(t.replace(old, new, count))
+
+    def errs(self):
+        return cg.problems(self.root)[0]
+
+    def assertFails(self, *needles):
+        e = "\n".join(self.errs())
+        self.assertTrue(e, "expected an error, got none")
+        for n in needles:
+            self.assertIn(n, e)
+
+    def assertClean(self):
+        self.assertEqual(self.errs(), [])
+
+
+class Baseline(Base):
+    def test_repository_copy_is_clean_and_sees_both_apps(self):
+        e, n = cg.problems(self.root)
+        self.assertEqual((e, n), ([], 2))
+
+
+class Projects(Base):
+    def test_empty_source_repos(self):
+        self.edit(PROJ, "sourceRepos:\n    - https://github.com/jkishor123/platform-infra.git", "sourceRepos: []")
+        self.assertFails("sourceRepos must list")
+
+    def test_wildcard_and_foreign_repo(self):
+        self.edit(PROJ, "- https://github.com/jkishor123/platform-infra.git", "- '*'")
+        self.assertFails("is not the platform repository")
+
+    def test_wildcard_destination_namespace(self):
+        self.edit(PROJ, "namespace: payments", "namespace: '*'")
+        self.assertFails("must equal the project name", "wildcard")
+
+    def test_two_destinations(self):
+        self.edit(PROJ, "namespace: payments\n", "namespace: payments\n    - server: https://kubernetes.default.svc\n      namespace: shop\n")
+        self.assertFails("exactly one namespace")
+
+    def test_destination_other_cluster(self):
+        self.edit(PROJ, "server: https://kubernetes.default.svc", "server: https://other.example.com")
+        self.assertFails("in-cluster server only")
+
+    def test_cluster_whitelist_missing_or_nonempty(self):
+        self.edit(PROJ, "  clusterResourceWhitelist: []\n", "")
+        self.assertFails("clusterResourceWhitelist must be present and empty")
+
+    def test_cluster_whitelist_with_a_kind(self):
+        self.edit(PROJ, "clusterResourceWhitelist: []", "clusterResourceWhitelist:\n    - {group: '', kind: Namespace}")
+        self.assertFails("clusterResourceWhitelist must be present and empty")
+
+    def test_namespace_whitelist_missing(self):
+        t = (self.root / PROJ).read_text()
+        a, b = t.index("  namespaceResourceWhitelist:"), t.index("  orphanedResources")
+        (self.root / PROJ).write_text(t[:a] + t[b:])
+        self.assertFails("namespaceResourceWhitelist must list")
+
+    def test_namespace_whitelist_wildcard_or_cluster_kind(self):
+        self.edit(PROJ, "- {group: apps, kind: Deployment}", "- {group: '*', kind: '*'}")
+        self.assertFails("may not contain")
+        self.edit(PROJ, "- {group: '*', kind: '*'}", "- {group: rbac.authorization.k8s.io, kind: ClusterRole}")
+        self.assertFails("may not contain")
+
+    def test_default_project_not_locked(self):
+        self.edit("gitops/platform/projects/default.yaml", "sourceRepos: []", "sourceRepos: ['*']")
+        self.assertFails("default project must be locked")
+
+    def test_default_project_missing(self):
+        (self.root / "gitops/platform/projects/default.yaml").unlink()
+        self.assertFails("`default` project must be locked by a manifest")
+
+    def test_namespace_shared_by_two_teams(self):
+        self.edit("gitops/platform/projects/shop.yaml", "namespace: shop", "namespace: payments")
+        self.assertFails("claimed by more than one project")
+
+    def test_tenant_namespace_missing_label(self):
+        self.edit("gitops/platform/tenants/shop.yaml", "    team: shop\n", "", 1)
+        self.assertFails("needs a Namespace 'shop' labelled team=shop")
+
+
+class Apps(Base):
+    def test_project_default(self):
+        self.edit(APPSET, "project: '{{ index .path.segments 3 }}'", "project: default")
+        self.assertFails("must be the same expression")
+
+    def test_unknown_expression_fails_closed(self):
+        self.edit(APPSET, "project: '{{ index .path.segments 3 }}'", "project: '{{ .path.basename }}'")
+        self.assertFails("is not understood")
+
+    def test_project_and_namespace_from_different_segments(self):
+        self.edit(APPSET, "namespace: '{{ index .path.segments 3 }}'", "namespace: '{{ index .path.segments 4 }}'")
+        self.assertFails("must be the same expression")
+
+    def test_foreign_source_repo(self):
+        self.edit(APPSET, "- repoURL: https://github.com/jkishor123/platform-infra.git\n          targetRevision: main\n          ref: values",
+                  "- repoURL: https://example.com/evil.git\n          targetRevision: main\n          ref: values")
+        self.assertFails("is not the platform repository")
+
+    def test_generator_path_must_be_namespace_then_app(self):
+        self.edit(APPSET, "gitops/env/non-prod/*/*", "gitops/env/non-prod/*")
+        self.assertFails("must be gitops/env/<cluster>/*/*")
+
+    def test_values_file_must_be_the_folders_own(self):
+        self.edit(APPSET, "$values/{{ .path.path }}/values.yaml", "$values/gitops/env/non-prod/payments/checkout/values.yaml")
+        self.assertFails("valueFiles must be exactly")
+
+    def test_chart_source_must_be_the_golden_path(self):
+        self.edit(APPSET, "path: gitops/templates/service", "path: gitops/platform/projects")
+        self.assertFails("the only chart source must be")
+
+    def test_folder_without_project_is_caught_in_the_pull_request(self):
+        (self.root / "gitops/env/non-prod/ghost/app").mkdir(parents=True)
+        (self.root / "gitops/env/non-prod/ghost/app/values.yaml").write_text((self.root / PAY).read_text())
+        self.assertFails("ghost", "not a team AppProject")
+
+    def test_folder_named_default(self):
+        (self.root / "gitops/env/non-prod/default/app").mkdir(parents=True)
+        (self.root / "gitops/env/non-prod/default/app/values.yaml").write_text((self.root / PAY).read_text())
+        self.assertFails("'default'")
+
+    def test_standalone_application_must_use_a_team_project(self):
+        app = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata: {name: x, namespace: argocd}\nspec:\n  project: %s\n"
+               "  source: {repoURL: https://github.com/jkishor123/platform-infra.git, path: p, targetRevision: main}\n"
+               "  destination: {server: https://kubernetes.default.svc, namespace: %s}\n")
+        (self.root / "gitops/platform/extra.yaml").write_text(app % ("payments", "payments"))
+        self.assertClean()  # control: a well-formed Application passes
+        (self.root / "gitops/platform/extra.yaml").write_text(app % ("default", "payments"))
+        self.assertFails("must be an existing team AppProject")
+        (self.root / "gitops/platform/extra.yaml").write_text(app % ("payments", "shop"))
+        self.assertFails("must equal the project")
+
+
+class EnvPaths(Base):
+    def test_latest_tag(self):
+        self.edit(PAY, 'tag: "1.0.0"', "tag: latest")
+        self.assertFails("never 'latest'")
+
+    def test_empty_tag(self):
+        self.edit(PAY, 'tag: "1.0.0"', 'tag: ""')
+        self.assertFails("image.tag")
+
+    def test_tag_inside_repository(self):
+        self.edit(PAY, "payments/checkout\n", "payments/checkout:latest\n")
+        self.assertFails("must not carry a tag")
+
+    def test_foreign_registry(self):
+        self.edit(PAY, "000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout", "docker.io/library/nginx")
+        self.assertFails("not in an allowed registry")
+
+    def test_registry_prefix_trick(self):
+        self.edit(PAY, "000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments", "000000000000.dkr.ecr.eu-central-1.amazonaws.com.evil.io/payments")
+        self.assertFails("not in an allowed registry")
+
+    def test_manifest_in_env_path(self):
+        (self.root / "gitops/env/non-prod/payments/checkout/clusterrole.yaml").write_text("kind: ClusterRole\n")
+        self.assertFails("may hold only values.yaml")
+
+    def test_deeper_folder(self):
+        (self.root / "gitops/env/non-prod/payments/checkout/extra").mkdir()
+        self.assertFails("deeper than")
+
+    def test_team_mismatch(self):
+        self.edit(PAY, "team: payments", "team: shop")
+        self.assertFails("values.team")
+
+    def test_service_mismatch(self):
+        self.edit(PAY, "service: checkout", "service: other")
+        self.assertFails("values.service")
+
+    def test_digest_pinned_example_is_not_a_tag_problem_but_the_repository_rule_holds(self):
+        self.edit(PAY, "payments/checkout\n", "payments/checkout@sha256:" + "a" * 64 + "\n")
+        self.assertFails("must not carry a tag or digest")
+
+
+class Rendered(Base):
+    T = "gitops/templates/service/templates/"
+
+    def test_chart_renders_a_cluster_scoped_kind(self):
+        (self.root / (self.T + "role.yaml")).write_text("apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: x}\nrules: []\n")
+        self.assertFails("cluster-scoped kind ClusterRole")
+
+    def test_chart_renders_a_kind_the_project_does_not_allow(self):
+        (self.root / (self.T + "cm2.yaml")).write_text("apiVersion: v1\nkind: Secret\nmetadata: {name: x, namespace: {{ .Release.Namespace }}}\n")
+        self.assertFails("core/Secret", "does not whitelist")
+
+    def test_chart_renders_into_another_namespace(self):
+        self.edit(self.T + "service.yaml", "namespace: {{ .Release.Namespace }}", "namespace: shop")
+        self.assertFails("rendered into namespace 'shop'")
+
+    def test_chart_hardcodes_latest(self):
+        self.edit(self.T + "deployment.yaml", '"{{ .Values.image.repository }}:{{ .Values.image.tag }}"', '"{{ .Values.image.repository }}:latest"')
+        self.assertFails("has no explicit tag or uses latest")
+
+    def test_chart_hardcodes_a_foreign_registry(self):
+        self.edit(self.T + "deployment.yaml", '"{{ .Values.image.repository }}:{{ .Values.image.tag }}"', '"docker.io/library/busybox:1.36"')
+        self.assertFails("is not from an allowed registry")
+
+    def test_helm_failure_is_reported(self):
+        self.edit(PAY, "environment: sandbox", "environment: nowhere")  # rejected by values.schema.json
+        self.assertFails("helm template failed")
+
+
+class Owners(Base):
+    CO = ".github/CODEOWNERS"
+
+    def test_team_entry_missing(self):
+        self.edit(self.CO, "/gitops/env/non-prod/payments/        @your-org/payments-team\n", "")
+        self.assertFails("gitops/env/non-prod/payments/ needs an entry owned by the team alone")
+
+    def test_team_entry_before_the_general_rule_loses(self):
+        t = (self.root / self.CO).read_text()
+        line = "/gitops/env/non-prod/payments/        @your-org/payments-team\n"
+        t = t.replace(line, "") + line  # still last: control
+        (self.root / self.CO).write_text(t)
+        self.assertClean()
+        t = t.replace(line, "").replace("/gitops/                              @your-org/platform-team @your-org/security-team\n",
+                                         line + "/gitops/                              @your-org/platform-team @your-org/security-team\n")
+        (self.root / self.CO).write_text(t)
+        self.assertFails("gitops/env/non-prod/payments/ needs an entry owned by the team alone")
+
+    def test_team_entry_with_platform_too(self):
+        self.edit(self.CO, "/gitops/env/non-prod/shop/            @your-org/shop-team", "/gitops/env/non-prod/shop/            @your-org/shop-team @your-org/platform-team")
+        self.assertFails("gitops/env/non-prod/shop/ needs an entry owned by the team alone")
+
+    def test_team_entry_for_the_wrong_team(self):
+        self.edit(self.CO, "/gitops/env/non-prod/shop/            @your-org/shop-team", "/gitops/env/non-prod/shop/            @your-org/payments-team")
+        self.assertFails("must be owned by @<org>/shop-team only")
+
+    def test_platform_files_without_security(self):
+        self.edit(self.CO, "/gitops/                              @your-org/platform-team @your-org/security-team", "/gitops/                              @your-org/platform-team")
+        self.assertFails("must be owned by the platform and security teams")
+
+
+class Schemas(Base):
+    def test_edited_schema(self):
+        p = self.root / "gitops/schemas/crds/argoproj.io/appproject_v1alpha1.json"
+        p.write_text(p.read_text() + " ")
+        self.assertFails("sha256 differs")
+
+    def test_unlisted_schema(self):
+        (self.root / "gitops/schemas/crds/extra.json").write_text("{}")
+        self.assertFails("not listed in SHA256SUMS")
+
+    def test_missing_schema(self):
+        (self.root / "gitops/schemas/crds/argoproj.io/appproject_v1alpha1.json").unlink()
+        self.assertFails("listed but missing")
+
+
+class Contract(Base):
+    def test_helper_joins_in_another_order(self):
+        self.edit("gitops/templates/service/templates/_helpers.tpl", ".root.Values.service .root.Values.environment", ".root.Values.environment .root.Values.service")
+        self.assertFails("service.ssmPath must join team, service, environment, resource, attribute")
+
+    def test_module_renames_an_attribute(self):
+        self.edit("modules/messaging/sqs-queue/main.tf", "queue_url = aws_sqs_queue.this.url", "queue_uri = aws_sqs_queue.this.url")
+        self.assertFails("publishes ['dlq_arn', 'dlq_url', 'queue_arn', 'queue_uri'], not 'queue_url'")
+
+    def test_module_renames_a_literal_attribute(self):
+        self.edit("modules/storage/s3-bucket/main.tf", '"${local.ssm_prefix}/bucket_name"', '"${local.ssm_prefix}/bucket_id"')
+        self.assertFails("not 'bucket_name'")
+
+    def test_module_reorders_the_path(self):
+        self.edit("modules/messaging/sqs-queue/main.tf", 'ssm_prefix = "/${var.team}/${var.service}/${var.environment}/${var.name}"',
+                  'ssm_prefix = "/${var.team}/${var.environment}/${var.service}/${var.name}"')
+        self.assertFails("contract broken")
+
+    def test_no_stack_publishes_the_path(self):
+        shutil.rmtree(self.root / "live/non-prod/sandbox/payments/jobs")
+        self.assertFails("no catalog module instance in live/ publishes payments/checkout/sandbox/jobs")
+
+    def test_stack_turns_publishing_off(self):
+        self.edit("live/non-prod/sandbox/payments/jobs/main.tf", 'name        = "jobs"', 'name        = "jobs"\n  publish_to_ssm = false')
+        self.assertFails("no catalog module instance")
+
+    def test_example_asks_for_an_attribute_nobody_publishes(self):
+        self.edit(PAY, "attribute: queue_url", "attribute: queue_endpoint")
+        self.assertFails("publishes", "not 'queue_endpoint'")
+
+    def test_chart_reads_another_teams_path(self):
+        (self.root / "gitops/templates/service/templates/es2.yaml").write_text(
+            "apiVersion: external-secrets.io/v1\nkind: ExternalSecret\nmetadata: {name: x, namespace: {{ .Release.Namespace }}}\n"
+            "spec:\n  data:\n    - {secretKey: K, remoteRef: {key: /shop/storefront/sandbox/orders/queue_url}}\n")
+        self.assertFails("outside the namespace 'payments'")
+
+    def test_other_published_attributes_are_accepted(self):
+        self.edit(PAY, "attribute: bucket_name", "attribute: bucket_arn")
+        self.assertClean()
+
+
+if __name__ == "__main__":
+    unittest.main()

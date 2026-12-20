@@ -1,0 +1,12 @@
+# The built-in `default` project allows every repository, cluster and kind. Lock it so nothing can use it by accident.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Locked. Applications must belong to a team project.
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: []

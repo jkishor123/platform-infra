@@ -134,3 +134,13 @@ variable "root_access_management_enabled" {
   type        = bool
   default     = true
 }
+
+variable "alert_member_accounts" {
+  description = "Member accounts that run a security-alerts stack (live/<env>/<account>/alerts). Their tf-apply role is exempt from the region SCP so it can maintain the us-east-1 rules (IAM and sign-in events exist only there)."
+  type        = list(string)
+  default     = ["sandbox"]
+  validation {
+    condition     = alltrue([for a in var.alert_member_accounts : can(regex("^[a-z0-9-]+$", a))])
+    error_message = "account names as keyed in accounts.auto.tfvars."
+  }
+}

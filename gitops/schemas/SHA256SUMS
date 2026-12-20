@@ -1,0 +1,16 @@
+99c37877b0626eaf21f42f70f4fc432a4b820de548d88ed90cc75381adf5192c  ./crds/argoproj.io/application_v1alpha1.json
+8377e243914da95a594f772f002e0609856f657ec2bb483b99e57e8c3679ae71  ./crds/argoproj.io/applicationset_v1alpha1.json
+5b3f7b75f59e5821d06cedc6b0667b3f5a0d5efd2c9b6cb606cd4da40755a121  ./crds/argoproj.io/appproject_v1alpha1.json
+4663eec2ce289250a318f298c31cce79d6e299f9fea97f25c5513f7681a2dfdb  ./crds/external-secrets.io/clustersecretstore_v1.json
+7634aa711997c50e952970bc149fad4b2ac9e1fbc90047bc43e28e8c2682d570  ./crds/external-secrets.io/externalsecret_v1.json
+4c8275acb9fa98a04e75ad0a9c4b84b5782e3f6db23e9f728c4272734c786773  ./crds/policies.kyverno.io/validatingpolicy_v1.json
+fed751af12c2873a7db2b4cd1294c2959497fda8520f1fc8e5d21adf967ad72e  ./k8s/v1.37.0-standalone-strict/configmap-v1.json
+0b64451c0b8c36ea06dfebf952718810ae24a07779fb0ed2a6b03f1cc8735a54  ./k8s/v1.37.0-standalone-strict/deployment-apps-v1.json
+932a0ed880648021d4ed951b65d2818980d6ecbf39663daa81951c5b974a38a2  ./k8s/v1.37.0-standalone-strict/horizontalpodautoscaler-autoscaling-v2.json
+de9bfabf9ea0bff36b71e5e686d3ecce5246b098061f39a70549f82f8f03acd7  ./k8s/v1.37.0-standalone-strict/limitrange-v1.json
+324fae677b98d1a6d54340db0c334d053e8ffbafceb3f73326e41de2610d5843  ./k8s/v1.37.0-standalone-strict/namespace-v1.json
+f6324cc464f62228b0418f438d167208e4f86c7e3677ba30f608e79a8b26ba79  ./k8s/v1.37.0-standalone-strict/networkpolicy-networking-v1.json
+0f7e20f2683a2c5a1b890a14f8837d41c70dd0237eb44ba1f4204ae9c2138f4d  ./k8s/v1.37.0-standalone-strict/poddisruptionbudget-policy-v1.json
+9546ed313e622ea84a0ab1ec7ef7e683f05acfbfe97beb746f0b5be6407691df  ./k8s/v1.37.0-standalone-strict/resourcequota-v1.json
+8bf019854daed511e7c174896a898173fa65d88ec5937c687a37303d4cc9351b  ./k8s/v1.37.0-standalone-strict/service-v1.json
+8193d6c3561475c6d3d5c44e1faedb1df53905373d904bc17015694326d659cf  ./k8s/v1.37.0-standalone-strict/serviceaccount-v1.json

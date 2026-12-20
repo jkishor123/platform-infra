@@ -1,0 +1,98 @@
+# Every policy sees the good workload (pass), the one workload built to violate it (fail) and every other bad workload (pass:
+# each fixture breaks exactly one rule, so a policy that over-matches is caught too).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata: {name: baseline}
+policies:
+  - ../policies/require-non-root.yaml
+  - ../policies/disallow-latest-tag.yaml
+  - ../policies/require-resource-limits.yaml
+  - ../policies/disallow-host-access.yaml
+  - ../policies/require-team-label.yaml
+  - ../policies/restrict-image-registries.yaml
+  - ../policies/restrict-externalsecret-paths.yaml
+resources:
+  - workloads.yaml
+  - externalsecrets.yaml
+results:
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [good-checkout], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-root], result: fail}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-escalation], result: fail}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-init-root], result: fail}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-container-root-pod-nonroot], result: fail}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-latest-tag], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-tag], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-limits], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostpath], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-privileged], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostnetwork], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-team-label], result: pass}
+  - {policy: require-non-root, isValidatingPolicy: true, kind: Deployment, resources: [bad-registry], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [good-checkout], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-root], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-escalation], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-init-root], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-latest-tag], result: fail}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-tag], result: fail}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-limits], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostpath], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-privileged], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostnetwork], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-team-label], result: pass}
+  - {policy: disallow-latest-tag, isValidatingPolicy: true, kind: Deployment, resources: [bad-registry], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [good-checkout], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-root], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-escalation], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-init-root], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-latest-tag], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-tag], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-limits], result: fail}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostpath], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-privileged], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostnetwork], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-team-label], result: pass}
+  - {policy: require-resource-limits, isValidatingPolicy: true, kind: Deployment, resources: [bad-registry], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [good-checkout], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-root], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-escalation], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-init-root], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-latest-tag], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-tag], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-limits], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostpath], result: fail}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-privileged], result: fail}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostnetwork], result: fail}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-team-label], result: pass}
+  - {policy: disallow-host-access, isValidatingPolicy: true, kind: Deployment, resources: [bad-registry], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [good-checkout], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-root], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-escalation], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-init-root], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-latest-tag], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-tag], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-limits], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostpath], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-privileged], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostnetwork], result: pass}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-team-label], result: fail}
+  - {policy: require-team-label, isValidatingPolicy: true, kind: Deployment, resources: [bad-registry], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [good-checkout], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-root], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-escalation], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-init-root], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-latest-tag], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-tag], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-limits], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostpath], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-privileged], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-hostnetwork], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-no-team-label], result: pass}
+  - {policy: restrict-image-registries, isValidatingPolicy: true, kind: Deployment, resources: [bad-registry], result: fail}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [good-es], result: pass}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [good-es-find], result: pass}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [bad-es-other-team], result: fail}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [bad-es-traversal], result: fail}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [bad-es-prefix-only], result: fail}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [bad-es-store], result: fail}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [bad-es-find-other], result: fail}
+  - {policy: restrict-externalsecret-paths, isValidatingPolicy: true, kind: ExternalSecret, resources: [bad-es-extract-other], result: fail}

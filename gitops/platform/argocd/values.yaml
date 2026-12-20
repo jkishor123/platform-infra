@@ -1,0 +1,24 @@
+# Helm values for the Argo CD chart (argo/argo-cd, version pinned in gitops/versions.env).
+# Installed once per cluster by the platform team (`helm install argocd ... -f this file`); after that Argo CD is configured only through Git.
+# SSO, the real hostname and an ingress are deliberately NOT here: they are per-cluster and come from the platform's cluster stack.
+global:
+  logging: {format: json}
+configs:
+  cm:
+    # Resources are tracked by annotation, so a team label can never make Argo CD adopt someone else's object.
+    application.resourceTrackingMethod: annotation
+    # No shell into pods from the UI.
+    exec.enabled: false
+    # The local admin user is for the bootstrap only; turn it off once SSO works (kept on so the first login is possible).
+    admin.enabled: true
+  params:
+    # Argo CD may only create Applications and ApplicationSets in its own namespace; no team can create one elsewhere.
+    application.namespaces: ""
+  rbac:
+    # Nobody gets rights by default; teams get them from their AppProject roles (gitops/platform/projects/*.yaml).
+    policy.default: ""
+    scopes: "[groups]"
+dex:
+  enabled: false # SSO is OIDC straight to the identity provider (configured per cluster), not Dex
+notifications:
+  enabled: false

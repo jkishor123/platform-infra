@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Security alerts stack on Moto (EventBridge, SNS, KMS, IAM): rules/topics/bus read back through the AWS API, pattern semantics probed with test-event-pattern.
+# Security alerts stacks (security account + a member account) on Moto (EventBridge, SNS, SQS, KMS, IAM): rules/topics/bus read back through the AWS API, pattern semantics probed with test-event-pattern.
 # Emulator only. NOT proven: that the patterns match REAL CloudTrail events (Moto's matcher is not AWS's), alert delivery, SNS email confirmation,
 # cross-account forwarding, IAM/KMS/SNS policy evaluation. Budgets and Cost Explorer are not part of this run (see local/run-org.sh for budgets).
 set -euo pipefail
@@ -51,9 +51,9 @@ terraform apply -input=false -auto-approve >/dev/null && pass "apply alerts stac
 rc=0; terraform plan -input=false -detailed-exitcode >/dev/null 2>&1 || rc=$?; [ "$rc" -eq 0 ] && pass "second plan empty" || fail "drift (exit $rc)"
 
 count(){ cli events list-rules --region "$1" --name-prefix security-alerts- --query 'length(Rules)' --output text; }
-[ "$(count us-east-1)" = "6" ] && pass "us-east-1: 6 rules (3 account-wide + IAM/IdP/Organizations)" || fail "us-east-1 rules: $(count us-east-1)"
-[ "$(count eu-central-1)" = "4" ] && pass "eu-central-1: 4 rules (3 account-wide + audit tampering)" || fail "eu-central-1 rules: $(count eu-central-1)"
-[ "$(count eu-west-3)" = "4" ] && pass "eu-west-3: 4 rules" || fail "eu-west-3 rules: $(count eu-west-3)"
+[ "$(count us-east-1)" = "9" ] && pass "us-east-1: 9 rules (6 account-wide + IAM/IdP/Organizations)" || fail "us-east-1 rules: $(count us-east-1)"
+[ "$(count eu-central-1)" = "8" ] && pass "eu-central-1: 8 rules (6 account-wide + Identity Center + audit tampering)" || fail "eu-central-1 rules: $(count eu-central-1)"
+[ "$(count eu-west-3)" = "8" ] && pass "eu-west-3: 8 rules" || fail "eu-west-3 rules: $(count eu-west-3)"
 for R in us-east-1 eu-central-1 eu-west-3; do
   T=$(cli events list-targets-by-rule --region "$R" --rule security-alerts-root_activity --query 'Targets[0].Arn' --output text)
   case "$T" in arn:aws:sns:$R:*:security-alerts-$R) pass "$R: root_activity publishes to its regional topic";; *) fail "$R target $T";; esac
@@ -66,13 +66,46 @@ assert st["EventBridgePublishesFromThisAccount"]["Principal"]=={"Service":"event
 assert st["DenyInsecureTransport"]["Effect"]=="Deny" and st["DenyInsecureTransport"]["Condition"]["Bool"]["aws:SecureTransport"]=="false"
 assert not [s for s in p["Statement"] if s["Effect"]=="Allow" and s["Principal"] in ("*",{"AWS":"*"})]' && pass "$R: topic policy: events publish (same account) + TLS-only deny, nothing open" || fail "$R topic policy"
 done
+for R in us-east-1 eu-central-1 eu-west-3; do
+  Q=$(cli sqs get-queue-url --region "$R" --queue-name "security-alerts-dlq-$R" --query QueueUrl --output text) || fail "$R: no dead-letter queue"
+  QA=$(cli sqs get-queue-attributes --region "$R" --queue-url "$Q" --attribute-names All --query 'Attributes.[SqsManagedSseEnabled,MessageRetentionPeriod]' --output text)
+  case "$QA" in "true	1209600"|"True	1209600") pass "$R: dead-letter queue exists (SSE on, 14 days)";; *) fail "$R: dead-letter queue attributes: $QA";; esac
+  DT=$(cli events list-targets-by-rule --region "$R" --rule security-alerts-root_activity --query 'Targets[0].DeadLetterConfig.Arn' --output text)
+  case "$DT" in arn:aws:sqs:$R:*:security-alerts-dlq-$R) pass "$R: the rule target points at its dead-letter queue";; *) fail "$R: DLQ not wired on the target ($DT)";; esac
+done
+for N in org_access_role_used root_session_assumed alert_pipeline_tampered; do cli events describe-rule --region us-east-1 --name "security-alerts-$N" >/dev/null && pass "us-east-1: rule $N exists" || fail "rule $N missing"; done
+cli events describe-rule --region eu-central-1 --name security-alerts-identity_center_changed >/dev/null && pass "eu-central-1: identity_center_changed rule exists (Identity Center home region)" || fail "identity_center_changed missing"
+if cli events describe-rule --region us-east-1 --name security-alerts-identity_center_changed >/dev/null 2>&1; then fail "identity_center_changed must not exist in us-east-1"; else pass "us-east-1: no identity_center_changed rule (regional scope only)"; fi
 KEY=$(cli kms list-aliases --region eu-central-1 --query "Aliases[?AliasName=='alias/security-alerts-eu-central-1'].TargetKeyId" --output text)
 [ "$(cli kms get-key-rotation-status --region eu-central-1 --key-id "$KEY" --query KeyRotationEnabled --output text)" = "True" ] && pass "KMS key rotation on" || fail "kms rotation"
 [ "$(cli sns list-subscriptions-by-topic --region eu-central-1 --topic-arn "$(cli events list-targets-by-rule --region eu-central-1 --rule security-alerts-root_activity --query 'Targets[0].Arn' --output text)" --query 'Subscriptions[0].Protocol' --output text)" = "email" ] && pass "email subscription present (pending confirmation in real AWS)" || fail "subscription"
 cli events describe-event-bus --region eu-central-1 --name security-alerts --query Policy --output text | python3 -I -c '
 import json,sys
 p=json.loads(sys.stdin.read()); s=p["Statement"][0]
-assert s["Action"]=="events:PutEvents" and s["Condition"]["StringEquals"]["aws:PrincipalOrgID"].startswith("o-")' && pass "central bus: PutEvents only for organization members" || fail "central bus policy"
+assert s["Action"]=="events:PutEvents" and s["Condition"]["StringEquals"]["aws:PrincipalOrgID"].startswith("o-")
+a=s["Condition"]["ArnLike"]["aws:PrincipalArn"]; a=[a] if isinstance(a,str) else a
+assert sorted(a)==["arn:aws:iam::*:role/security-alerts-forward-*","arn:aws:iam::*:role/workload/security-alerts-forward-*"], a' && pass "central bus: PutEvents only for organization members AND only the forwarder role name (paths / and /workload/)" || fail "central bus policy"
+BQ=$(cli sqs get-queue-url --region eu-central-1 --queue-name security-alerts-bus-dlq --query QueueUrl --output text) && pass "central bus: dead-letter queue exists" || fail "bus DLQ"
+[ "$(cli events list-targets-by-rule --region eu-central-1 --event-bus-name security-alerts --rule security-alerts-to-topic --query 'Targets[0].DeadLetterConfig.Arn' --output text)" != "None" ] && pass "central bus: rule target has a dead-letter queue" || fail "bus target without DLQ"
+
+
+# ---- member account stack (sandbox): same module, /workload/ role path and permissions boundary, forwarding to the bus ----
+curl -s -X POST "$EP/moto-api/reset" >/dev/null
+mkdir -p "$W/m/live/non-prod/sandbox" "$W/m/modules" "$W/m/network"
+cp -R "$ROOT/live/non-prod/sandbox/alerts" "$W/m/live/non-prod/sandbox/alerts"
+cp -R "$ROOT/modules/monitoring" "$W/m/modules/monitoring"; cp "$ROOT/network/shared-outputs.json" "$W/m/network/"
+rm -rf "$W"/m/live/non-prod/sandbox/alerts/{.terraform,tests,providers.tf} "$W"/m/modules/monitoring/*/.terraform "$W"/m/modules/monitoring/*/tests
+cp "$W/live/shared/security/alerts/zz_moto_providers.tf" "$W/m/live/non-prod/sandbox/alerts/"
+( cd "$W/m/live/non-prod/sandbox/alerts"
+  terraform init -input=false >/dev/null
+  terraform apply -input=false -auto-approve >/dev/null && pass "member stack: apply (3 regions, forwarding to the central bus)" || fail "member apply"
+  rc=0; terraform plan -input=false -detailed-exitcode >/dev/null 2>&1 || rc=$?; [ "$rc" -eq 0 ] && pass "member stack: second plan empty" || fail "member drift (exit $rc)" )
+for R in us-east-1 eu-central-1 eu-west-3; do
+  ROLE=$(cli iam list-roles --path-prefix /workload/ --query "Roles[?RoleName=='security-alerts-forward-$R'].Arn" --output text)
+  case "$ROLE" in arn:aws:iam::*:role/workload/security-alerts-forward-$R) pass "member $R: forwarder role under /workload/";; *) fail "member $R: forwarder role path ($ROLE)";; esac
+  [ "$(cli events list-targets-by-rule --region "$R" --rule security-alerts-org_access_role_used --query 'length(Targets)' --output text)" = "2" ] && pass "member $R: OrganizationAccountAccessRole rule has two targets (topic + central bus)" || fail "member $R: targets"
+done
+cli iam get-role --role-name security-alerts-forward-eu-central-1 --query 'Role.PermissionsBoundary.PermissionsBoundaryArn' --output text | grep -q ':policy/tf-apply-boundary$' && pass "member: forwarder role carries tf-apply-boundary" || fail "member: permissions boundary missing"
 
 # ---- pattern semantics (Moto's matcher): the event shapes follow the documented CloudTrail format ----
 SKIPPED=0

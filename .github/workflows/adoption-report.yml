@@ -1,0 +1,79 @@
+name: adoption-report
+# Weekly adoption metrics from GitHub data only (docs/adoption/README.md). Read-only on code and PRs; the one write is an issue.
+# Dormant until the repository variable ADOPTION_REPORT_ENABLED is 'true' (docs/EXCEPTIONS.md). No AWS, no OIDC, no secrets beyond GITHUB_TOKEN.
+on:
+  schedule:
+    - cron: "43 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Only PRs merged on or after this date (YYYY-MM-DD); empty = last 90 days"
+        required: false
+        default: ""
+        type: string
+
+permissions: {}
+
+jobs:
+  collect:
+    if: ${{ vars.ADOPTION_REPORT_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Collect, compute, write the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SINCE_INPUT: ${{ inputs.since }}
+          # JSON {"@org/team": ["login"]}: who sits in platform-team and security-team. GITHUB_TOKEN cannot read org teams, so the
+          # owner keeps the roster in a repository variable (logins stay out of the repository). Unset = share reported as not computable.
+          ROSTER_JSON: ${{ vars.ADOPTION_ROSTER_JSON }}
+        run: |
+          since="$SINCE_INPUT"
+          [ -n "$since" ] || since="$(date -u -d '90 days ago' +%Y-%m-%d)"
+          scripts/collect_pr_export.sh "$REPO" export.json "$since" 500
+          args=(report export.json --since "${since}T00:00:00Z" --md report.md --json report.json)
+          if [ -n "$ROSTER_JSON" ]; then
+            printf '%s' "$ROSTER_JSON" > roster.json
+            args+=(--roster roster.json)
+          fi
+          python3 -I scripts/adoption_metrics.py "${args[@]}"
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adoption-report
+          path: |
+            report.md
+            report.json
+          retention-days: 30
+
+  post:
+    needs: collect
+    if: ${{ vars.ADOPTION_REPORT_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # the only write; no checkout, no code execution in this job
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: adoption-report
+      - name: Create or update the report issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          title="Adoption metrics report"
+          num="$(gh issue list --state open --limit 100 --json number,title --jq '.[] | select(.title == "Adoption metrics report") | .number' | head -n 1)"
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --body-file report.md
+          else
+            gh issue create --title "$title" --body-file report.md
+          fi

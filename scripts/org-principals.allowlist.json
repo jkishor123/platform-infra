@@ -1,0 +1,24 @@
+{
+  "_comment": "Required organization settings of live/_org. scripts/check_org_principals.py fails when one of these disappears from the Terraform defaults (a value missing from aws_organizations_organization is switched OFF in AWS, which silently breaks CloudTrail/Config/GuardDuty/Security Hub/Identity Center/RAM). Removing an entry here is a deliberate, CODEOWNERS-reviewed decision (/scripts/ is owned by platform and security). Adding a principal to the Terraform defaults does not require an entry, but add it here to protect it.",
+  "service_access_principals": [
+    "cloudtrail.amazonaws.com",
+    "config.amazonaws.com",
+    "config-multiaccountsetup.amazonaws.com",
+    "guardduty.amazonaws.com",
+    "securityhub.amazonaws.com",
+    "access-analyzer.amazonaws.com",
+    "sso.amazonaws.com",
+    "iam.amazonaws.com",
+    "ram.amazonaws.com"
+  ],
+  "enabled_policy_types": [
+    "SERVICE_CONTROL_POLICY",
+    "TAG_POLICY"
+  ],
+  "org_delegated_principals": [
+    "cloudtrail.amazonaws.com",
+    "config.amazonaws.com",
+    "config-multiaccountsetup.amazonaws.com",
+    "access-analyzer.amazonaws.com"
+  ]
+}

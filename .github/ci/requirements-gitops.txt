@@ -1,0 +1,2 @@
+# Python tools used by the GitOps job of .github/workflows/ci.yml. Pinned here, updated by hand.
+pyyaml==6.0.5

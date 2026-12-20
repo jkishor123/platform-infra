@@ -1,0 +1,33 @@
+# Platform-owned tenancy for the shop team: the namespace, its quota and defaults, and a default-deny network posture.
+# Teams cannot change these (their AppProject has no cluster-scoped kinds and no ResourceQuota/LimitRange/Namespace rights).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels:
+    team: shop
+    platform.ztask.com/tenant: "true"   # Kyverno baseline policies apply to namespaces with this label
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: default, namespace: shop}
+spec:
+  hard: {requests.cpu: "4", requests.memory: 8Gi, limits.cpu: "8", limits.memory: 16Gi, pods: "40"}
+---
+apiVersion: v1
+kind: LimitRange
+metadata: {name: default, namespace: shop}
+spec:
+  limits:
+    - type: Container
+      default: {cpu: 500m, memory: 256Mi}
+      defaultRequest: {cpu: 100m, memory: 128Mi}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: shop}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

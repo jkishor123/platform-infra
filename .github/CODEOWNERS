@@ -14,13 +14,31 @@
 /.pre-commit-config.yaml @your-org/platform-team @your-org/security-team
 /local/                 @your-org/platform-team @your-org/security-team
 /modules/audit/      @your-org/security-team @your-org/platform-team
+/modules/storage/    @your-org/security-team @your-org/platform-team
+/modules/messaging/  @your-org/security-team @your-org/platform-team
+/modules/database/   @your-org/security-team @your-org/platform-team
+/modules/eks/        @your-org/security-team @your-org/platform-team
 /modules/access/     @your-org/security-team @your-org/platform-team
 /live/non-prod/       @your-org/platform-team @your-org/security-team
+# Team paths: one entry per /live/<env>/<account>/<team>/ (scripts/check_team_stacks.py fails when one is missing). The last matching
+# rule wins, so these must stay BEFORE the ci.json and _platform.tf rules below, which put platform and security back on those files.
+/live/non-prod/sandbox/payments/ @your-org/payments-team
+/live/non-prod/sandbox/shop/     @your-org/shop-team
 **/ci.json            @your-org/security-team @your-org/platform-team
+**/_platform.tf       @your-org/platform-team @your-org/security-team
+# A team approves its own stack, but never a new IAM role: iam.tf (the only file that may call an IAM catalog module) stays with platform and security.
+**/iam.tf             @your-org/platform-team @your-org/security-team
 /modules/monitoring/   @your-org/security-team @your-org/platform-team
+/modules/network/workload-sg/ @your-org/security-team @your-org/platform-team
 /modules/finops/       @your-org/security-team @your-org/platform-team
 /modules/github/     @your-org/platform-team @your-org/security-team
 /live/shared/github/ @your-org/platform-team @your-org/security-team
 /access-accounts.json @your-org/security-team @your-org/platform-team
 /modules/baseline/   @your-org/security-team @your-org/platform-team
 /live/shared/        @your-org/platform-team @your-org/security-team
+# GitOps layer (ADR 0013): the platform owns the Argo CD projects, policies, golden-path chart and pinned versions; a team owns only the
+# values files of its own namespace folder (the image tag is the usual change). Team lines come AFTER the /gitops/ line (last match wins);
+# scripts/check_gitops.py checks both.
+/gitops/                              @your-org/platform-team @your-org/security-team
+/gitops/env/non-prod/payments/        @your-org/payments-team
+/gitops/env/non-prod/shop/            @your-org/shop-team

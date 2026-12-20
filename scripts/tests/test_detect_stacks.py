@@ -94,6 +94,33 @@ class T(unittest.TestCase):
         (self.root / "live/prod/core/net/ci.json").write_text('{"account_id":"123456789012","region":"eu-central-1","apply":"yolo"}')
         self.assertNotEqual(run(self.root, ["live/prod/core/net/main.tf"], ok=False).returncode, 0)
 
+    def add_team_stack(self, stack="live/non-prod/sandbox/payments/uploads"):
+        w = self.root / stack; w.mkdir(parents=True)
+        (w / "_platform.tf").write_text("x"); (w / "ci.json").write_text('{"account_id":"123456789012","region":"eu-central-1"}')
+        (w / "main.tf").write_text('module "b" { source = "git::https://github.com/jkishor123/platform-infra.git//modules/c?ref=c-v1.0.0" }')
+
+    def test_team_stack_is_a_stack_in_the_nonprod_environment(self):
+        self.add_team_stack()
+        self.assertIn(("nonprod", "live/non-prod/sandbox/payments/uploads"), run(self.root, [], "--all"))
+        self.assertEqual(run(self.root, ["live/non-prod/sandbox/payments/uploads/main.tf"]), [("nonprod", "live/non-prod/sandbox/payments/uploads")])
+
+    def test_team_stack_needs_ci_json_like_any_other(self):
+        self.add_team_stack(); (self.root / "live/non-prod/sandbox/payments/uploads/ci.json").unlink()
+        (self.root / "live/non-prod/sandbox/payments/uploads/versions.tf").write_text("x")  # found via versions.tf, then refused: no ci.json
+        self.assertNotEqual(run(self.root, ["live/non-prod/sandbox/payments/uploads/main.tf"], ok=False).returncode, 0)
+
+    def test_a_module_change_does_not_select_a_stack_pinned_by_git_tag(self):
+        # Team stacks pin modules by tag, so a change to modules/c on a branch must not re-plan them; only a change inside the stack does.
+        self.add_team_stack()
+        got = [p for _, p in run(self.root, ["modules/c/main.tf"])]
+        self.assertNotIn("live/non-prod/sandbox/payments/uploads", got); self.assertIn("live/prod/core/net", got)
+
+    def test_team_stack_with_placeholder_account_is_refused_unless_allowed(self):
+        self.add_team_stack()
+        (self.root / "live/non-prod/sandbox/payments/uploads/ci.json").write_text('{"account_id":"000000000000","region":"eu-central-1"}')
+        self.assertNotEqual(run(self.root, ["live/non-prod/sandbox/payments/uploads/main.tf"], ok=False).returncode, 0)
+        self.assertEqual(run(self.root, ["live/non-prod/sandbox/payments/uploads/main.tf"], "--allow-placeholder"), [("nonprod", "live/non-prod/sandbox/payments/uploads")])
+
     def test_unknown_layout_fails_closed(self):
         (self.root / "live/weird/x").mkdir(parents=True)
         for n, t in {"versions.tf": "x", "ci.json": '{"account_id":"123456789012","region":"eu-central-1"}'}.items():

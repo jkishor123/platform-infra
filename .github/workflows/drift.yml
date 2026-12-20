@@ -67,7 +67,10 @@ jobs:
           set -e
           [ "$rc" -le 2 ] || exit "$rc"
           if [ "$rc" = 2 ]; then
-            { echo "#### \`$STACK\` ($STACK_ENV)"; echo '```'; cat "$RUNNER_TEMP/summary.txt"; echo '```'; } > "out/$IDX.md"
+            # Who owns this stack (CODEOWNERS, last match wins): the team for a team stack, platform + security for a platform layer.
+            # Pure text processing; an unexpected failure must never hide the drift itself.
+            owners=$(python3 -I scripts/drift_owners.py "$STACK" || echo "Owners: lookup failed; the platform team triages this one.")
+            { echo "#### \`$STACK\` ($STACK_ENV)"; echo; echo "$owners"; echo; echo '```'; cat "$RUNNER_TEMP/summary.txt"; echo '```'; } > "out/$IDX.md"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -115,7 +118,7 @@ jobs:
               if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
               return;
             }
-            const body = 'Nightly read-only plan found changes nobody merged. Do not apply blindly: find the cause first.\n\n' +
+            const body = 'Nightly read-only plan found changes nobody merged. Do not apply blindly: find the cause first. Each stack names its owners (from CODEOWNERS); the owner fixes drift by pull request, and the rollback runbook is docs/runbooks/infra-rollback.md.\n\n' +
               files.map(f => fs.readFileSync('out/' + f, 'utf8')).join('\n');
             if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
             else await github.rest.issues.create({ owner, repo, title, body, labels: ['drift'] });

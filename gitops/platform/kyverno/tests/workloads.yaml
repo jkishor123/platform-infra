@@ -1,0 +1,446 @@
+# Each bad-* object violates exactly one rule (negative controls); good-* objects violate none.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: good-checkout
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: good-checkout
+  template:
+    metadata:
+      labels:
+        app: good-checkout
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-root
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-root
+  template:
+    metadata:
+      labels:
+        app: bad-root
+        team: payments
+    spec:
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-escalation
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-escalation
+  template:
+    metadata:
+      labels:
+        app: bad-escalation
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: true
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-init-root
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-init-root
+  template:
+    metadata:
+      labels:
+        app: bad-init-root
+        team: payments
+    spec:
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources: &id001
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+      initContainers:
+      - name: init
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        resources: *id001
+        securityContext:
+          allowPrivilegeEscalation: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-latest-tag
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-latest-tag
+  template:
+    metadata:
+      labels:
+        app: bad-latest-tag
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:latest
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-no-tag
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-no-tag
+  template:
+    metadata:
+      labels:
+        app: bad-no-tag
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-no-limits
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-no-limits
+  template:
+    metadata:
+      labels:
+        app: bad-no-limits
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-hostpath
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-hostpath
+  template:
+    metadata:
+      labels:
+        app: bad-hostpath
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+      volumes:
+      - name: h
+        hostPath:
+          path: /var/run
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-privileged
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-privileged
+  template:
+    metadata:
+      labels:
+        app: bad-privileged
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          privileged: true
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-hostnetwork
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-hostnetwork
+  template:
+    metadata:
+      labels:
+        app: bad-hostnetwork
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+      hostNetwork: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-no-team-label
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-no-team-label
+  template:
+    metadata:
+      labels:
+        app: bad-no-team-label
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-registry
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-registry
+  template:
+    metadata:
+      labels:
+        app: bad-registry
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: docker.io/library/nginx:1.27
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+---
+# Review checkpoint 3, M1: a pod-level runAsNonRoot: true must not hide a container-level false.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-container-root-pod-nonroot
+  namespace: payments
+  labels:
+    team: payments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bad-container-root-pod-nonroot
+  template:
+    metadata:
+      labels:
+        app: bad-container-root-pod-nonroot
+        team: payments
+    spec:
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: app
+        image: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout:1.0.0
+        securityContext:
+          runAsNonRoot: false
+          allowPrivilegeEscalation: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi

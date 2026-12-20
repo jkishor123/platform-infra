@@ -1,0 +1,45 @@
+# One Application per <cluster>/<namespace>/<app> folder under gitops/env/non-prod/. The folder path decides the team: the project and
+# the destination namespace are both the first folder below the cluster, so a team cannot point its app at another team's namespace
+# or project by editing values. The AppProject then restricts what that project may do. A folder with no matching AppProject is
+# refused by Argo CD; scripts/check_gitops.py refuses it earlier, in the pull request.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: non-prod
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: https://github.com/jkishor123/platform-infra.git
+        revision: main
+        directories:
+          - path: gitops/env/non-prod/*/*
+  template:
+    metadata:
+      name: '{{ index .path.segments 3 }}-{{ index .path.segments 4 }}'
+      labels:
+        team: '{{ index .path.segments 3 }}'
+    spec:
+      project: '{{ index .path.segments 3 }}'
+      sources:
+        - repoURL: https://github.com/jkishor123/platform-infra.git
+          targetRevision: main
+          path: gitops/templates/service
+          helm:
+            valueFiles:
+              - $values/{{ .path.path }}/values.yaml
+        - repoURL: https://github.com/jkishor123/platform-infra.git
+          targetRevision: main
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ index .path.segments 3 }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - PruneLast=true

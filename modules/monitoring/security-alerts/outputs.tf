@@ -15,3 +15,8 @@ output "rule_patterns" {
   description = "Active event patterns (decoded) by key, for review and tests."
   value       = { for k, r in aws_cloudwatch_event_rule.this : k => jsondecode(r.event_pattern) }
 }
+
+output "dlq_arn" {
+  description = "Dead-letter queue for failed deliveries of every rule target. Look here when an expected alert never arrived."
+  value       = aws_sqs_queue.dlq.arn
+}

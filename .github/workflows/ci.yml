@@ -83,6 +83,35 @@ jobs:
       # Mocked `terraform test` for every module and stack: no network, no emulator, no AWS.
       - run: make unit JOBS=1
 
+  gitops:
+    name: GitOps manifests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: .github/ci/requirements-gitops.txt
+      - name: Install helm, kubeconform and the kyverno CLI (pinned archives, sha256 verified)
+        run: |
+          pip install --quiet -r .github/ci/requirements-gitops.txt
+          mkdir -p bin
+          curl -fsSL -o helm.tgz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz --strip-components=1 -C bin linux-amd64/helm
+          curl -fsSL -o kubeconform.tgz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tgz" | sha256sum -c -
+          tar -xzf kubeconform.tgz -C bin kubeconform
+          curl -fsSL -o kyverno.tgz https://github.com/kyverno/kyverno/releases/download/v1.20.0/kyverno-cli_v1.20.0_linux_x86_64.tar.gz
+          echo "06b8f3ca7b5626473be8fb4d343ad54ab84e317142766f72420e7d44b80942e2  kyverno.tgz" | sha256sum -c -
+          tar -xzf kyverno.tgz -C bin kyverno
+      # No cluster and no network at check time: schemas are vendored (gitops/schemas, checked against SHA256SUMS).
+      - run: make gitops-check PYTHON=python HELM="$PWD/bin/helm" KUBECONFORM="$PWD/bin/kubeconform" KYVERNO="$PWD/bin/kyverno"
+
   emulator-org:
     name: "Emulator: organization"
     runs-on: ubuntu-latest
@@ -140,6 +169,66 @@ jobs:
           key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
           restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
       - run: ./local/run-alerts.sh
+
+  emulator-teams:
+    name: "Emulator: teams"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/plugin-cache
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+      # Team stacks with module sources rewritten to local paths, applied to a throwaway Moto container; tag fetching is not exercised.
+      - run: ./local/run-teams.sh
+
+  emulator-tags:
+    name: "Emulator: tags"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/plugin-cache
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+      # A throwaway git repository on the runner (file://) and a throwaway Moto container: proves a team stack fetches a module by tag; no GitHub access.
+      - run: ./local/run-tags.sh
+
+  emulator-eks:
+    name: "Emulator: eks"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/plugin-cache
+          key: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-${{ hashFiles('**/.terraform.lock.hcl', '**/versions.tf') }}
+          restore-keys: tf-plugins-${{ runner.os }}-${{ env.TF_VERSION }}-
+      # The EKS module (cluster and node group only) on a throwaway Moto container; add-ons, access entries and Pod Identity are not covered.
+      - run: ./local/run-eks.sh
 
   secret-scan:
     name: Secret scan

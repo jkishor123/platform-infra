@@ -1,0 +1,31 @@
+# Every container must declare CPU and memory requests and limits (no unbounded pods on a shared cluster).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    policies.kyverno.io/title: require-resource-limits
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # Platform namespaces are exempt (their images and privileges are the platform's own); every other namespace is covered,
+  # so a namespace nobody planned for is still protected.
+  matchConditions:
+    - name: not-a-platform-namespace
+      expression: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets'])"
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  variables:
+    - name: containers
+      expression: "object.spec.containers + (has(object.spec.initContainers) ? object.spec.initContainers : [])"
+  validations:
+    - expression: >-
+        variables.containers.all(c, has(c.resources) && has(c.resources.limits) && has(c.resources.requests) &&
+        'cpu' in c.resources.limits && 'memory' in c.resources.limits && 'cpu' in c.resources.requests && 'memory' in c.resources.requests)
+      message: "Containers must set resources.requests and resources.limits for cpu and memory."

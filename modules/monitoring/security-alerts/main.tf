@@ -80,6 +80,66 @@ locals {
         }
       }
     }
+    org_access_role_used = {
+      scope       = "all"
+      description = "Any API call made through the OrganizationAccountAccessRole (the management account's way into a member account; SCPs do not apply to it)"
+      pattern = {
+        "detail-type" = [local.api_call]
+        detail        = { userIdentity = { sessionContext = { sessionIssuer = { arn = [{ wildcard = "*:role/${var.org_access_role_name}" }] } } } }
+      }
+    }
+    root_session_assumed = {
+      scope       = "all"
+      description = "A root session obtained through AssumeRoot (centralized root access), or credentials issued by the root user"
+      pattern = {
+        "detail-type" = [local.api_call]
+        detail = {
+          "$or" = [
+            { eventSource = ["sts.amazonaws.com"], eventName = ["AssumeRoot"] },
+            { userIdentity = { type = ["AssumedRoot"] } },
+            { userIdentity = { sessionContext = { sessionIssuer = { type = ["Root"] } } } },
+          ]
+        }
+      }
+    }
+    alert_pipeline_tampered = {
+      scope       = "all"
+      description = "This module's own EventBridge rules or targets disabled, deleted or rewritten; its SNS topic changed or deleted; its KMS key disabled, re-policied or scheduled for deletion"
+      pattern = {
+        "detail-type" = [local.api_call]
+        detail = {
+          "$or" = [
+            { eventSource = ["events.amazonaws.com"], eventName = ["DisableRule", "DeleteRule", "PutRule"], requestParameters = { name = [{ prefix = "${var.name}-" }] } },
+            { eventSource = ["events.amazonaws.com"], eventName = ["PutTargets", "RemoveTargets"], requestParameters = { rule = [{ prefix = "${var.name}-" }] } },
+            { eventSource = ["sns.amazonaws.com"], eventName = ["DeleteTopic", "SetTopicAttributes"], requestParameters = { topicArn = [local.topic_arn] } },
+            {
+              eventSource       = ["kms.amazonaws.com"], eventName = ["DisableKey", "ScheduleKeyDeletion", "PutKeyPolicy", "DisableKeyRotation"],
+              requestParameters = { keyId = [{ wildcard = "*${aws_kms_key.topic.key_id}" }, { wildcard = "*alias/${var.name}-${local.region}" }] }
+            },
+          ]
+        }
+      }
+    }
+    identity_center_changed = {
+      scope       = "regional"
+      description = "Identity Center membership, assignment, permission-set or identity-source change (adding a user to break-glass is a group membership change). CloudTrail records these in the Identity Center home region"
+      pattern = {
+        "detail-type" = [local.api_call]
+        detail = {
+          eventSource = ["sso.amazonaws.com", "sso-directory.amazonaws.com", "identitystore.amazonaws.com"]
+          eventName = [
+            "CreateGroupMembership", "DeleteGroupMembership", "AddMemberToGroup", "RemoveMemberFromGroup",
+            "CreateGroup", "DeleteGroup", "CreateUser", "DeleteUser",
+            "CreateAccountAssignment", "DeleteAccountAssignment",
+            "CreatePermissionSet", "UpdatePermissionSet", "DeletePermissionSet",
+            "AttachManagedPolicyToPermissionSet", "AttachCustomerManagedPolicyReferenceToPermissionSet",
+            "PutInlinePolicyToPermissionSet", "DeleteInlinePolicyFromPermissionSet", "PutPermissionsBoundaryToPermissionSet",
+            "AssociateDirectory", "DisassociateDirectory", "CreateExternalIdPConfigurationForDirectory", "DeleteExternalIdPConfigurationForDirectory",
+            "UpdateExternalIdPConfigurationForDirectory", "EnableExternalIdPConfigurationForDirectory", "DisableExternalIdPConfigurationForDirectory"
+          ]
+        }
+      }
+    }
     audit_service_tampering = {
       scope       = "regional"
       description = "CloudTrail, Config or GuardDuty switched off or reconfigured"
@@ -239,10 +299,59 @@ resource "aws_cloudwatch_event_rule" "this" {
   tags          = local.tags
 }
 
+# A target that cannot deliver (KMS or SNS misconfigured, forwarding role broken) would otherwise drop the alert silently after EventBridge's
+# retries. Failed deliveries land in this queue instead. NOT alarmed here: an alarm that publishes to the same topic shares the failure mode.
+resource "aws_sqs_queue" "dlq" {
+  name                      = "${var.name}-dlq-${local.region}"
+  sqs_managed_sse_enabled   = true
+  message_retention_seconds = var.dlq_retention_seconds
+  tags                      = local.tags
+}
+
+data "aws_iam_policy_document" "dlq" {
+  statement {
+    sid       = "OwnRulesSendFailedEvents"
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.dlq.arn]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [for r in aws_cloudwatch_event_rule.this : r.arn]
+    }
+  }
+  statement {
+    sid       = "DenyInsecureTransport"
+    effect    = "Deny"
+    actions   = ["sqs:*"]
+    resources = [aws_sqs_queue.dlq.arn]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+}
+
+resource "aws_sqs_queue_policy" "dlq" {
+  queue_url = aws_sqs_queue.dlq.url
+  policy    = data.aws_iam_policy_document.dlq.json
+}
+
 resource "aws_cloudwatch_event_target" "sns" {
   for_each = aws_cloudwatch_event_rule.this
   rule     = each.value.name
   arn      = aws_sns_topic.alerts.arn
+  dead_letter_config {
+    arn = aws_sqs_queue.dlq.arn
+  }
 }
 
 # ---- optional forwarding to the central bus ----
@@ -270,10 +379,12 @@ data "aws_iam_policy_document" "forward" {
 }
 
 resource "aws_iam_role" "forward" {
-  count              = var.central_event_bus_arn == null ? 0 : 1
-  name               = "${var.name}-forward-${local.region}"
-  assume_role_policy = data.aws_iam_policy_document.forward_trust.json
-  tags               = local.tags
+  count                = var.central_event_bus_arn == null ? 0 : 1
+  name                 = "${var.name}-forward-${local.region}"
+  path                 = var.forward_role_path
+  permissions_boundary = var.forward_role_permissions_boundary_arn
+  assume_role_policy   = data.aws_iam_policy_document.forward_trust.json
+  tags                 = local.tags
 }
 
 resource "aws_iam_role_policy" "forward" {
@@ -288,4 +399,7 @@ resource "aws_cloudwatch_event_target" "central" {
   rule     = each.value.name
   arn      = var.central_event_bus_arn
   role_arn = aws_iam_role.forward[0].arn
+  dead_letter_config {
+    arn = aws_sqs_queue.dlq.arn
+  }
 }

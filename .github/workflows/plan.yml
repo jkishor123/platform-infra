@@ -31,6 +31,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Team-stack policy (checker taken from the BASE commit, so a PR cannot weaken it; runs before any AWS access)
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive "$BASE" scripts/check_team_stacks.py scripts/templates | tar -x -C "$RUNNER_TEMP/base"
+          python3 -I "$RUNNER_TEMP/base/scripts/check_team_stacks.py" .
       - id: d
         shell: bash # implies pipefail: a failing git diff must fail the job, never yield an empty stack list
         env:

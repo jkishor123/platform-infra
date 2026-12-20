@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: shop
+  namespace: argocd
+  labels:
+    team: shop
+spec:
+  description: Applications of the shop team. Only its own namespace, only this repository, no cluster-scoped resources.
+  sourceRepos:
+    - https://github.com/jkishor123/platform-infra.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: shop
+  # An empty whitelist means no cluster-scoped kind at all (Namespace, ClusterRole, CRD, webhooks ...).
+  clusterResourceWhitelist: []
+  # Only what the golden-path chart renders. A new kind is a reviewed change to this file (platform + security).
+  namespaceResourceWhitelist:
+    - {group: apps, kind: Deployment}
+    - {group: "", kind: Service}
+    - {group: "", kind: ServiceAccount}
+    - {group: "", kind: ConfigMap}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: policy, kind: PodDisruptionBudget}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+    - {group: external-secrets.io, kind: ExternalSecret}
+  orphanedResources:
+    warn: true
+  roles:
+    - name: deployer
+      description: "Sync and view the team's own applications (no create or delete, Git is the interface)."
+      policies:
+        - p, proj:shop:deployer, applications, get, shop/*, allow
+        - p, proj:shop:deployer, applications, sync, shop/*, allow
+      groups:
+        - shop-team

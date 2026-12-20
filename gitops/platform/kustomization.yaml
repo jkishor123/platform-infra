@@ -1,0 +1,19 @@
+# `kubectl apply -k gitops/platform` applies the platform-owned objects once Argo CD, Kyverno and External Secrets are installed
+# (bootstrap order in gitops/README.md). Nothing here is a team's.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - tenants/payments.yaml
+  - tenants/shop.yaml
+  - external-secrets/cluster-secret-store.yaml
+  - projects/default.yaml
+  - projects/payments.yaml
+  - projects/shop.yaml
+  - applicationsets/non-prod.yaml
+  - kyverno/policies/require-non-root.yaml
+  - kyverno/policies/disallow-latest-tag.yaml
+  - kyverno/policies/require-resource-limits.yaml
+  - kyverno/policies/disallow-host-access.yaml
+  - kyverno/policies/require-team-label.yaml
+  - kyverno/policies/restrict-image-registries.yaml
+  - kyverno/policies/restrict-externalsecret-paths.yaml

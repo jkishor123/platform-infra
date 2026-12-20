@@ -1,0 +1,12 @@
+# The only file a release changes in this folder is the image tag below (a bot opens that pull request).
+team: payments
+service: checkout
+environment: sandbox
+image:
+  repository: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/payments/checkout
+  tag: "1.0.0"
+externalSecret:
+  enabled: true
+  data:
+    - {secretKey: JOBS_QUEUE_URL, resource: jobs, attribute: queue_url}
+    - {secretKey: UPLOADS_BUCKET, resource: uploads, attribute: bucket_name}

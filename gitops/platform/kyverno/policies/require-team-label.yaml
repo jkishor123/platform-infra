@@ -1,0 +1,26 @@
+# Every workload must carry a non-empty 'team' label, so cost, ownership and alerts have an owner.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-team-label
+  annotations:
+    policies.kyverno.io/title: require-team-label
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # Platform namespaces are exempt (their images and privileges are the platform's own); every other namespace is covered,
+  # so a namespace nobody planned for is still protected.
+  matchConditions:
+    - name: not-a-platform-namespace
+      expression: "!(object.metadata.namespace in ['kube-system', 'kube-public', 'kube-node-lease', 'argocd', 'kyverno', 'external-secrets'])"
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, jobs, cronjobs]
+  validations:
+    - expression: "has(object.metadata.labels) && 'team' in object.metadata.labels && object.metadata.labels['team'] != ''"
+      message: "The pod needs a non-empty 'team' label."

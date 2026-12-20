@@ -7,10 +7,10 @@ flowchart LR
   env -->|3. OIDC, short-lived role| apply[tf-apply role<br/>+ permissions boundary]
   apply --> aws[(AWS accounts<br/>non-prod / prod / PCI)]
   apply --> state[(Encrypted, locked,<br/>replicated state)]
-  aws -->|4. module publishes DB / queue details| sm[Secrets Manager / SSM<br/>path convention]
+  aws -->|4. module publishes DB / queue details| sm[SSM parameters<br/>path convention]
   sm --> eso[External Secrets Operator]
   dev -->|5. app PR| apprepo[(App repo)] --> ci[Build, test, scan,<br/>push image]
-  ci -->|opens PR: image tag bump| envrepo[(Environments repo)]
+  ci -->|opens PR: image tag bump| envrepo[(gitops/env tree<br/>environments folder)]
   envrepo -->|6. Argo CD pulls| argo[Argo CD<br/>AppProject per team]
   argo --> eks[EKS clusters<br/>namespace per team]
   eso --> eks

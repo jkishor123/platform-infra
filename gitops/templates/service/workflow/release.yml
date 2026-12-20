@@ -1,0 +1,88 @@
+name: release
+# TEMPLATE for a service's OWN repository (copy to .github/workflows/release.yml there). It is not a workflow of this repository.
+# Flow: build an image, push it to the team's ECR repository, then open a pull request on the platform repository that changes ONLY the
+# image tag in gitops/env/<cluster>/<namespace>/<app>/values.yaml. Nobody runs kubectl; Argo CD deploys the merged change (ADR 0013).
+# Placeholders to replace: ztask/platform-infra, 000000000000, payments, checkout, the role name, and the two repository settings below.
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+env:
+  AWS_REGION: eu-central-1
+  REGISTRY: 000000000000.dkr.ecr.eu-central-1.amazonaws.com
+  REPOSITORY: payments/checkout            # ECR repository: <team>/<service>; enable tag immutability on it
+  ENV_REPO: ztask/platform-infra           # the repository that holds gitops/env
+  ENV_VALUES: gitops/env/non-prod/payments/checkout/values.yaml
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      id-token: write # OIDC to a role that may only push to this one ECR repository; no stored keys
+      contents: read
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: t
+        shell: bash
+        run: echo "tag=sha-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::000000000000:role/ci-ecr-push-checkout
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: release
+      - name: Build and push (add tests and an image scan here; a failing scan must stop the release)
+        shell: bash
+        env:
+          TAG: ${{ steps.t.outputs.tag }}
+        run: |
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+          docker build -t "$REGISTRY/$REPOSITORY:$TAG" .
+          docker push "$REGISTRY/$REPOSITORY:$TAG"
+
+  bump:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # no AWS access in this job; the pull request is opened with a GitHub App token for the environments repository
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.ENV_BOT_APP_ID }}
+          private-key: ${{ secrets.ENV_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: platform-infra
+          permission-contents: write      # push the release branch
+          permission-pull-requests: write # open the pull request
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.ENV_REPO }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+      - name: Bump the image tag and open the pull request
+        shell: bash
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          python3 -I scripts/bump_image_tag.py "$ENV_VALUES" "$TAG"
+          if git diff --quiet; then echo "tag already current"; exit 0; fi
+          branch="release/${REPOSITORY//\//-}-$TAG"
+          git config user.name "env-release-bot"
+          git config user.email "env-release-bot@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "release: $REPOSITORY $TAG"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$branch"
+          gh pr create --repo "$ENV_REPO" --head "$branch" --title "release: $REPOSITORY $TAG" \
+            --body "Image tag bump from $SOURCE_REPO@$SOURCE_SHA. Only image.tag changes; revert this pull request to roll back."

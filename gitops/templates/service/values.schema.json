@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["team", "service", "environment", "image"],
+  "properties": {
+    "team": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,28}[a-z0-9]$"},
+    "service": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,38}[a-z0-9]$"},
+    "environment": {"type": "string", "enum": ["sandbox", "staging", "test", "prod"]},
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 3, "not": {"pattern": "[:@]"}},
+        "tag": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$", "not": {"enum": ["latest", "LATEST", "Latest"]}},
+        "pullPolicy": {"type": "string", "enum": ["IfNotPresent", "Always"]}
+      }
+    },
+    "probes": {"type": "object", "properties": {"path": {"type": "string", "pattern": "^/[A-Za-z0-9/_.-]*$"}}},
+    "replicaCount": {"type": "integer", "minimum": 1, "maximum": 50},
+    "containerPort": {"type": "integer", "minimum": 1024, "maximum": 65535},
+    "resources": {
+      "type": "object",
+      "required": ["requests", "limits"],
+      "properties": {
+        "limits": {"type": "object", "required": ["cpu", "memory"]},
+        "requests": {"type": "object", "required": ["cpu", "memory"]}
+      }
+    },
+    "podSecurityContext": {"type": "object", "properties": {"runAsNonRoot": {"const": true}}},
+    "containerSecurityContext": {
+      "type": "object",
+      "properties": {"runAsNonRoot": {"const": true}, "allowPrivilegeEscalation": {"const": false}, "privileged": {"const": false}}
+    },
+    "externalSecret": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["secretKey", "resource", "attribute"],
+            "additionalProperties": false,
+            "properties": {
+              "secretKey": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+              "resource": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+              "attribute": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+# The only file a release changes in this folder is the image tag below (a bot opens that pull request).
+team: shop
+service: storefront
+environment: sandbox
+image:
+  repository: 000000000000.dkr.ecr.eu-central-1.amazonaws.com/shop/storefront
+  tag: "2.4.1"
+env:
+  LOG_LEVEL: info
+externalSecret:
+  enabled: true
+  data:
+    - {secretKey: ORDERS_QUEUE_URL, resource: orders, attribute: queue_url}
+    - {secretKey: MEDIA_BUCKET, resource: media, attribute: bucket_name}

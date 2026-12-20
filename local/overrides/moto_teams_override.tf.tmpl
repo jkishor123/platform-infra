@@ -1,0 +1,11 @@
+# Injected ONLY by local/run-teams.sh into a scratch copy of a team stack. Never present in live/ code.
+# Terraform merges an *_override.tf provider block into the stack's provider (default_tags from _platform.tf are kept).
+# Endpoints come from AWS_ENDPOINT_URL (all services -> Moto).
+provider "aws" {
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+  skip_metadata_api_check     = true
+  s3_use_path_style           = true
+}

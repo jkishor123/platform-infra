@@ -9,7 +9,7 @@ variable "name" {
 }
 
 variable "rule_scope" {
-  description = "global = IAM/Organizations/sign-in events (CloudTrail delivers these to us-east-1 only), regional = audit-service tampering, all = rules valid in any region (root use, break-glass, pipeline role outside CI). Instantiate once per region: global+all in us-east-1, regional+all in each other allowed region."
+  description = "global = IAM/Organizations/sign-in events (CloudTrail delivers these to us-east-1 only), regional = audit-service tampering and Identity Center changes (recorded in the Identity Center home region), all = rules valid in any region (root use and root sessions, break-glass, OrganizationAccountAccessRole, pipeline role outside CI, tampering with these alert rules). Instantiate once per region: global+all in us-east-1, regional+all in each other allowed region."
   type        = string
   validation {
     condition     = contains(["global", "regional", "all"], var.rule_scope)
@@ -43,6 +43,26 @@ variable "pipeline_apply_role_pattern" {
   default     = "*:role/tf-apply"
 }
 
+variable "org_access_role_name" {
+  description = "Name of the role the management account uses to enter member accounts (created by Organizations for accounts it creates). Any use alerts."
+  type        = string
+  default     = "OrganizationAccountAccessRole"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.org_access_role_name))
+    error_message = "a valid IAM role name."
+  }
+}
+
+variable "dlq_retention_seconds" {
+  description = "How long failed alert deliveries stay in the dead-letter queue (SQS maximum is 14 days)."
+  type        = number
+  default     = 1209600
+  validation {
+    condition     = var.dlq_retention_seconds >= 86400 && var.dlq_retention_seconds <= 1209600
+    error_message = "between 1 and 14 days."
+  }
+}
+
 variable "central_event_bus_arn" {
   description = "Optional event bus in the security account that every alert is also forwarded to (central view). Null = alerts stay in this account."
   type        = string
@@ -50,6 +70,26 @@ variable "central_event_bus_arn" {
   validation {
     condition     = var.central_event_bus_arn == null || can(regex("^arn:aws:events:[a-z0-9-]+:[0-9]{12}:event-bus/.+$", var.central_event_bus_arn))
     error_message = "must be an EventBridge event bus ARN."
+  }
+}
+
+variable "forward_role_path" {
+  description = "IAM path of the forwarding role. Member accounts' pipeline role (ADR 0004) may only create roles under its workload path (default /workload/), so member stacks set it; the central bus must allow the same path (central-bus `forwarder_role_path`)."
+  type        = string
+  default     = "/"
+  validation {
+    condition     = can(regex("^/([A-Za-z0-9+=,.@_-]+/)*$", var.forward_role_path))
+    error_message = "an IAM path: / or /segment/."
+  }
+}
+
+variable "forward_role_permissions_boundary_arn" {
+  description = "Permissions boundary of the forwarding role. The member pipeline role may only create roles that carry its boundary (tf-apply-boundary), so member stacks set it. Null = none (management/security accounts)."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.forward_role_permissions_boundary_arn == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", var.forward_role_permissions_boundary_arn))
+    error_message = "an IAM policy ARN."
   }
 }
 

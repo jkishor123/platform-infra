@@ -1,6 +1,6 @@
 # DRAFT PLAN — AWS Multi-Account Platform + Self-Service IaC/GitOps
 
-Status: **DRAFT for approval. No code written yet.** Date: 2026-12-19
+Status: **HISTORICAL. This is the original plan of 2026-12-19; it was approved and built.** Where it differs from what exists (for example "Part 2 is design-only", "no code written yet", "ADR-0001 is a case decision record"), `README.md`, `docs/TESTING.md` and `docs/ROADMAP.md` are current. The two case decision records are DR-1 (pipeline) and DR-2 (GitOps controller) in `docs/CASE.md`, backed by ADR 0002/0004/0005 and ADR 0013. Part 2 is now built as code (`gitops/`, ADR 0013) but not deployed.
 
 ## 1. What we are building (two layers)
 
@@ -10,7 +10,7 @@ by GitHub Actions.
 
 **B. Case deliverable (PDF)** — a design document (3–5 pages), one architecture diagram, 2 decision records,
 assumptions/questions. Covers: self-service IaC (Part 1), GitOps app delivery (Part 2), migration/adoption/risks/90-day roadmap (Part 3).
-Foundation (A) is the concrete, runnable proof of Part 1; Part 2 is design-only (no EKS built locally).
+Foundation (A) is the concrete, runnable proof of Part 1; Part 2 was design-only in this plan (now built as code, not deployed: see `gitops/`).
 
 ## 2. Target architecture
 
@@ -51,7 +51,7 @@ Environment is a **declared input** (`env = "staging"`) → module maps to OU vi
 
 Scored on Security / Governance / Resiliency / Scalability / Cost / Dev friction / Reversibility.
 
-### D1 — How accounts are created  ← ADR-0001 (one of the two case decision records)
+### D1 — How accounts are created  ← ADR-0001
 | Option | Pros | Cons |
 |---|---|---|
 | **A. Plain Terraform `aws_organizations_account` in a module (recommended for start)** | Simple, auditable, fully in Git, emulator-testable, no extra AWS services, matches "account via TF module" | Accounts can't be truly deleted via TF (must set `close_on_deletion=false`, `prevent_destroy`); you build baseline-on-create yourself (assume `OrganizationAccountAccessRole`); email must be unique per account |
@@ -60,7 +60,7 @@ Scored on Security / Governance / Resiliency / Scalability / Cost / Dev friction
 
 Recommendation: **A**, with a clean seam so we can adopt Control Tower guardrails later. Revisit when accounts > ~30 or compliance demands managed landing zone.
 
-### D2 — Plan/apply orchestration  ← ADR-0002 (second case decision record)
+### D2 — Plan/apply orchestration  ← ADR-0002 (basis of DR-1 in `docs/CASE.md`)
 | Option | Notes |
 |---|---|
 | **GitHub Actions + OIDC (recommended)** | No extra server to run/secure, native to GitHub, environments + required reviewers give prod gates, OIDC removes keys. Per-PR plan comment, apply on merge. Needs care: pinned actions, fork-PR safety, concurrency locks |
@@ -103,7 +103,7 @@ Tools to install (need your OK): `localstack` (or Moto), `tflocal`, `tflint`, `c
 | 2 | `iam/github-oidc`, plan/apply roles, GitHub workflows (plan on PR, apply on merge, env approvals), CODEOWNERS | Workflow dry-run with `act` or lint (`actionlint`); roles least-privilege reviewed |
 | 3 | `network/vpc` (multi-AZ, flow logs, endpoints), `baseline`, SCP module | Applies to emulator; checkov clean or documented exceptions |
 | 4 | Service modules pattern (e.g. S3, RDS stub) + how teams consume (self-service PR) | Example team PR end-to-end |
-| 5 | Case docs: design doc, diagram, ADR-0001/0002, assumptions | Matches PDF deliverables 1–4 |
+| 5 | Case docs: design doc, diagram, DR-1/DR-2 (in CASE.md), assumptions | Matches PDF deliverables 1–4 |
 
 ## 6. Case-document outline (3–5 pages)
 1. Principles & what platform controls vs doesn't. 2. Part 1 self-service IaC (flow, creds, state/blast radius, guardrails, PCI, drift/ownership).
